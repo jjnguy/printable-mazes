@@ -241,6 +241,26 @@ function cleanContour2D(pts, minDist = 0.005, chordTol = 0.006) {
       skipped = [];
     }
   }
+  // Also eliminate collinear seam vertices at the loop wrap-around (index 0 and last)
+  // so THREE.ShapeUtils.triangulateShape (earcut) and side-wall loops share identical edges.
+  let removedSeam = true;
+  while (removedSeam && kept.length > 3) {
+    removedSeam = false;
+    for (const idx of [kept.length - 1, 0]) {
+      if (kept.length <= 3) break;
+      const prev = kept[(idx - 1 + kept.length) % kept.length];
+      const curr = kept[idx];
+      const next = kept[(idx + 1) % kept.length];
+      const vx1 = curr.x - prev.x;
+      const vy1 = curr.y - prev.y;
+      const vx2 = next.x - curr.x;
+      const vy2 = next.y - curr.y;
+      if (vx1 * vx2 + vy1 * vy2 > 0 && pointToSegmentDist2D(curr, prev, next) <= chordTol) {
+        kept.splice(idx, 1);
+        removedSeam = true;
+      }
+    }
+  }
   return kept.length >= 3 ? kept : dedup;
 }
 
@@ -693,7 +713,8 @@ export function buildMazePrintModel(cfg = {}) {
   if (shape === 'rect') {
     const W = graph.widthMm;
     const D = graph.depthMm;
-    const rCorner = Math.min(3.5, Math.max(1.2, T_out));
+    // Keep outer corner fillet strictly < T_out so outer tangent vertices never share Y with innerPoly (avoids earcut collinear hole-bridge T-junctions)
+    const rCorner = Math.min(3.5, Math.max(0.6, T_out * 0.75));
     const outerPoly = makeRoundedRectPoly(-W * 0.5, -D * 0.5, W * 0.5, D * 0.5, rCorner, 6);
     const innerPoly = makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out);
 
