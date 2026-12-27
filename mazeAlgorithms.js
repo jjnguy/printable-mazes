@@ -291,6 +291,7 @@ export function generateRectMazeGraph(params = {}) {
     : 'backtracker';
   const braidPct = clamp(Number(params.braidPct) || 0, 0, 35);
   const seed = String(params.seed ?? '1337');
+  const captiveBall = Boolean(params.captiveBall);
 
   const T = Math.max(0.4, Number(params.wallThicknessMm) || 1.6);
   const T_out = T + Math.max(0, Number(params.outerWallExtraMm) || 0);
@@ -299,12 +300,17 @@ export function generateRectMazeGraph(params = {}) {
 
   const W_in = Math.max(12, W - 2 * T_out);
   const D_in = Math.max(12, D - 2 * T_out);
-  const maxCols = Math.max(3, Math.floor((W_in + T) / (T + 1.6)));
-  const maxRows = Math.max(3, Math.floor((D_in + T) / (T + 1.6)));
+  const minClearMm = captiveBall ? 3.5 : 1.6;
+  const maxCols = Math.max(3, Math.floor((W_in + T) / (T + minClearMm)));
+  const maxRows = Math.max(3, Math.floor((D_in + T) / (T + minClearMm)));
 
-  const cols = clamp(Math.round(Number(params.cols) || 14), Math.min(5, maxCols), maxCols);
+  // In captiveBall mode, keep corridors <= 15.5 mm wide so required 45-deg lip wall height stays <= 16 mm
+  const minCols = captiveBall ? Math.min(maxCols, Math.max(5, Math.ceil((W_in + T) / (15.5 + T)))) : Math.min(5, maxCols);
+  const minRows = captiveBall ? Math.min(maxRows, Math.max(5, Math.ceil((D_in + T) / (15.5 + T)))) : Math.min(5, maxRows);
+
+  const cols = clamp(Math.round(Number(params.cols) || 14), minCols, maxCols);
   const rawRows = params.rows ? Math.round(Number(params.rows)) : Math.round(cols * (D_in / W_in));
-  const rows = clamp(rawRows, Math.min(5, maxRows), maxRows);
+  const rows = clamp(rawRows, minRows, maxRows);
 
   const channelW_x = (W_in - (cols - 1) * T) / cols;
   const channelW_y = (D_in - (rows - 1) * T) / rows;
@@ -324,14 +330,18 @@ export function generateRectMazeGraph(params = {}) {
 
   const nodeCount = cols * rows;
   const inChamber = new Uint8Array(nodeCount);
+  const inStarCourtyard = new Uint8Array(nodeCount);
   let chamberCenter = null;
   let chamberWidthMm = 0;
   let chamberDepthMm = 0;
+  let starCourtyardRect = null;
+  let centerPost = null;
   let c0 = -1, c1 = -1, r0 = -1, r1 = -1;
 
   if (goalMode === 'center_star') {
-    const spanC = (cols % 2 === 1 && cols >= 7) ? 3 : (cols >= 5 ? 2 : 1);
-    const spanR = (rows % 2 === 1 && rows >= 7) ? 3 : (rows >= 5 ? 2 : 1);
+    const useOrbitCourtyard = captiveBall && cols >= 7 && rows >= 7;
+    const spanC = useOrbitCourtyard ? 3 : ((cols % 2 === 1 && cols >= 7) ? 3 : (cols >= 5 ? 2 : 1));
+    const spanR = useOrbitCourtyard ? 3 : ((rows % 2 === 1 && rows >= 7) ? 3 : (rows >= 5 ? 2 : 1));
     c0 = Math.floor((cols - spanC) / 2);
     c1 = c0 + spanC - 1;
     r0 = Math.floor((rows - spanR) / 2);
@@ -341,13 +351,38 @@ export function generateRectMazeGraph(params = {}) {
         inChamber[cellId(c, r)] = 1;
       }
     }
-    const xMin = xLeft + c0 * pitchX;
-    const xMax = xLeft + c1 * pitchX + channelW_x;
-    const yMin = yBottom + r0 * pitchY;
-    const yMax = yBottom + r1 * pitchY + channelW_y;
-    chamberCenter = { x: (xMin + xMax) * 0.5, y: (yMin + yMax) * 0.5 };
-    chamberWidthMm = xMax - xMin;
-    chamberDepthMm = yMax - yMin;
+    if (useOrbitCourtyard) {
+      // Inner 1x1 cell holds the visible 3D star; surrounding 8 cells form a captive Goal Orbit Loop of width W_ch!
+      const cs = c0 + 1;
+      const rs = r0 + 1;
+      inStarCourtyard[cellId(cs, rs)] = 1;
+      chamberCenter = cellCenter(cs, rs);
+      chamberWidthMm = channelW_x;
+      chamberDepthMm = channelW_y;
+      starCourtyardRect = {
+        x0: xLeft + cs * pitchX - T * 0.5,
+        y0: yBottom + rs * pitchY - T * 0.5,
+        x1: xLeft + cs * pitchX + channelW_x + T * 0.5,
+        y1: yBottom + rs * pitchY + channelW_y + T * 0.5
+      };
+    } else {
+      const xMin = xLeft + c0 * pitchX;
+      const xMax = xLeft + c1 * pitchX + channelW_x;
+      const yMin = yBottom + r0 * pitchY;
+      const yMax = yBottom + r1 * pitchY + channelW_y;
+      chamberCenter = { x: (xMin + xMax) * 0.5, y: (yMin + yMax) * 0.5 };
+      chamberWidthMm = xMax - xMin;
+      chamberDepthMm = yMax - yMin;
+      if (captiveBall && spanC === 2 && spanR === 2) {
+        // Add a central retaining post in 2x2 rooms so ceiling slot never widens past W_slot
+        centerPost = {
+          cx: xLeft + (c0 + 1) * pitchX - T * 0.5,
+          cy: yBottom + (r0 + 1) * pitchY - T * 0.5,
+          width: T + 0.6,
+          depth: T + 0.6
+        };
+      }
+    }
   }
 
   const entranceC = entrancePos === 'corners' ? 0 : Math.floor(cols / 2);
@@ -408,12 +443,17 @@ export function generateRectMazeGraph(params = {}) {
     const insideDoorId = cellId(chamberDoorC, r1);
     const outsideDoorId = cellId(chamberDoorC, r1 + 1);
     openSet.add(edgeKey(insideDoorId, outsideDoorId));
-    // Also connect chamber interior for clean BFS if desired
+    // Connect chamber interior cells (keeping inner star courtyard walled off when captiveBall orbit is active!)
     for (let r = r0; r <= r1; r++) {
       for (let c = c0; c <= c1; c++) {
         const u = cellId(c, r);
-        if (c < c1) openSet.add(edgeKey(u, cellId(c + 1, r)));
-        if (r < r1) openSet.add(edgeKey(u, cellId(c, r + 1)));
+        if (inStarCourtyard[u]) continue;
+        if (c < c1 && !inStarCourtyard[cellId(c + 1, r)]) {
+          openSet.add(edgeKey(u, cellId(c + 1, r)));
+        }
+        if (r < r1 && !inStarCourtyard[cellId(c, r + 1)]) {
+          openSet.add(edgeKey(u, cellId(c, r + 1)));
+        }
       }
     }
   }
@@ -426,8 +466,8 @@ export function generateRectMazeGraph(params = {}) {
       // Right vertical wall between (c, r) and (c+1, r)
       if (c < cols - 1) {
         const v = cellId(c + 1, r);
-        const bothChamber = inChamber[u] && inChamber[v];
-        if (!bothChamber && !openSet.has(edgeKey(u, v))) {
+        const bothOpenChamber = inChamber[u] && inChamber[v] && !inStarCourtyard[u] && !inStarCourtyard[v];
+        if (!bothOpenChamber && !openSet.has(edgeKey(u, v))) {
           const x = xLeft + (c + 1) * channelW_x + (c + 0.5) * T;
           const y0 = r === 0 ? (-D / 2 + T_out * 0.5) : (yBottom + r * pitchY - T * 0.5);
           const y1 = r === rows - 1 ? (D / 2 - T_out * 0.5) : (yBottom + r * pitchY + channelW_y + T * 0.5);
@@ -437,8 +477,8 @@ export function generateRectMazeGraph(params = {}) {
       // Top horizontal wall between (c, r) and (c, r+1)
       if (r < rows - 1) {
         const v = cellId(c, r + 1);
-        const bothChamber = inChamber[u] && inChamber[v];
-        if (!bothChamber && !openSet.has(edgeKey(u, v))) {
+        const bothOpenChamber = inChamber[u] && inChamber[v] && !inStarCourtyard[u] && !inStarCourtyard[v];
+        if (!bothOpenChamber && !openSet.has(edgeKey(u, v))) {
           const y = yBottom + (r + 1) * channelW_y + (r + 0.5) * T;
           const x0 = c === 0 ? (-W / 2 + T_out * 0.5) : (xLeft + c * pitchX - T * 0.5);
           const x1 = c === cols - 1 ? (W / 2 - T_out * 0.5) : (xLeft + c * pitchX + channelW_x + T * 0.5);
@@ -474,18 +514,29 @@ export function generateRectMazeGraph(params = {}) {
     };
   }
 
+  const ballStartPos = cellCenter(entranceC, entranceR);
+
   // Solve shortest path via BFS
   const bfsPath = solveBfs(nodeCount, fullAdj, openSet, entranceId, goalId);
   const solutionWaypointsMm = [];
   if (bfsPath.length > 0) {
-    solutionWaypointsMm.push({ x: entranceDoorway.cx, y: -D / 2 - 1.5 });
+    if (!captiveBall) {
+      solutionWaypointsMm.push({ x: entranceDoorway.cx, y: -D / 2 - 1.5 });
+    }
     for (let i = 0; i < bfsPath.length; i++) {
       const { c, r } = idToCR(bfsPath[i]);
       solutionWaypointsMm.push(cellCenter(c, r));
     }
     if (goalMode === 'center_star' && chamberCenter) {
-      solutionWaypointsMm.push({ x: chamberCenter.x, y: chamberCenter.y });
-    } else if (goalMode === 'outer_exit' && exitDoorway) {
+      if (captiveBall && (starCourtyardRect || centerPost)) {
+        // Trace around the left half of the Goal Orbit Track so the path stays inside open corridors
+        solutionWaypointsMm.push(cellCenter(c0, r1));
+        solutionWaypointsMm.push(cellCenter(c0, r0));
+        solutionWaypointsMm.push(cellCenter(chamberDoorC, r0));
+      } else {
+        solutionWaypointsMm.push({ x: chamberCenter.x, y: chamberCenter.y });
+      }
+    } else if (goalMode === 'outer_exit' && exitDoorway && !captiveBall) {
       solutionWaypointsMm.push({ x: exitDoorway.cx, y: D / 2 + 1.5 });
     }
   }
@@ -494,6 +545,10 @@ export function generateRectMazeGraph(params = {}) {
 
   return {
     shape: 'rect',
+    captiveBall,
+    ballStartPos,
+    starCourtyardRect,
+    centerPost,
     widthMm: W,
     depthMm: D,
     wallThicknessMm: T,
@@ -533,6 +588,7 @@ export function generatePolarMazeGraph(params = {}) {
     : 'backtracker';
   const braidPct = clamp(Number(params.braidPct) || 0, 0, 35);
   const seed = String(params.seed ?? '1337');
+  const captiveBall = Boolean(params.captiveBall);
 
   const R_outer = Math.max(25, (Number(params.diameterMm) || 120) * 0.5);
   const T = Math.max(0.4, Number(params.wallThicknessMm) || 1.6);
@@ -543,8 +599,12 @@ export function generatePolarMazeGraph(params = {}) {
     ? Math.max(4.5, Math.min(R_in * 0.28, Math.max(5.5, R_in * 0.19)))
     : Math.max(3.4, Math.min(R_in * 0.22, Math.max(3.8, R_in * 0.13)));
 
-  const maxRings = Math.max(2, Math.floor((R_in - R_hub) / (T + 1.6)));
-  const rings = clamp(Math.round(Number(params.rings) || 8), Math.min(3, maxRings), maxRings);
+  const minClearMm = captiveBall ? 3.5 : 1.6;
+  const maxRings = Math.max(2, Math.floor((R_in - R_hub) / (T + minClearMm)));
+  const minRings = captiveBall
+    ? Math.min(maxRings, Math.max(2, Math.ceil((R_in - R_hub) / (15.5 + T))))
+    : Math.min(3, maxRings);
+  const rings = clamp(Math.round(Number(params.rings) || 8), minRings, maxRings);
   const channelW_r = Math.max(1.2, (R_in - R_hub - rings * T) / rings);
 
   const rIn = (r) => R_hub + T + r * (channelW_r + T);
@@ -554,9 +614,9 @@ export function generatePolarMazeGraph(params = {}) {
   // Adaptive sector count per ring (always power-of-2 multiples of sectors[0] so radial spokes align!)
   const sectors = new Array(rings);
   const targetPitch = channelW_r + T;
-  const rawS0 = Math.floor((2 * Math.PI * rIn(0)) / Math.max(1.6 + T, targetPitch));
+  const rawS0 = Math.floor((2 * Math.PI * rIn(0)) / Math.max(minClearMm + T, targetPitch));
   let s0 = Math.max(4, rawS0 % 2 === 0 ? rawS0 : rawS0 - 1);
-  while (s0 > 4 && (2 * Math.PI * rIn(0)) / s0 - T < 1.6) {
+  while (s0 > 4 && (2 * rIn(0) * Math.sin(Math.PI / s0) - T) < minClearMm) {
     s0 -= 2;
   }
   sectors[0] = s0;
@@ -564,8 +624,8 @@ export function generatePolarMazeGraph(params = {}) {
   for (let r = 1; r < rings; r++) {
     const prevS = sectors[r - 1];
     const arcMid = (2 * Math.PI * rMid(r)) / prevS;
-    const childArcIn = (2 * Math.PI * rIn(r)) / (prevS * 2) - T;
-    if (arcMid >= 2.0 * targetPitch && childArcIn >= 1.6) {
+    const childChordIn = 2 * rIn(r) * Math.sin(Math.PI / (prevS * 2)) - T;
+    if (arcMid >= 2.0 * targetPitch && childChordIn >= minClearMm) {
       sectors[r] = prevS * 2;
     } else {
       sectors[r] = prevS;
@@ -574,8 +634,8 @@ export function generatePolarMazeGraph(params = {}) {
 
   let minArcClear = Infinity;
   for (let r = 0; r < rings; r++) {
-    const arcClear = (2 * Math.PI * rIn(r)) / sectors[r] - T;
-    if (arcClear < minArcClear) minArcClear = arcClear;
+    const chordClear = 2 * rIn(r) * Math.sin(Math.PI / sectors[r]) - T;
+    if (chordClear < minArcClear) minArcClear = chordClear;
   }
   const channelWidthMm = Math.min(channelW_r, minArcClear);
 
@@ -624,7 +684,8 @@ export function generatePolarMazeGraph(params = {}) {
 
   const entranceId = cellId(outerR, entranceS);
   const exitId = cellId(outerR, exitS);
-  const goalId = goalMode === 'center_star' ? hubId : exitId;
+  const usePolarOrbitRing = captiveBall && goalMode === 'center_star' && rings >= 2;
+  let polarOrbitDoorId = -1;
 
   // Build adjacency & wall candidate edge descriptors
   const allEdges = [];
@@ -632,12 +693,14 @@ export function generatePolarMazeGraph(params = {}) {
   const activeSet = new Set();
   const activeAdj = Array.from({ length: nodeCount }, () => []);
 
-  for (let r = 0; r < rings; r++) {
+  const firstTreeRing = usePolarOrbitRing ? 1 : 0;
+  for (let r = firstTreeRing; r < rings; r++) {
     for (let s = 0; s < sectors[r]; s++) {
       activeSet.add(cellId(r, s));
     }
   }
-  if (goalMode === 'outer_exit') {
+  // Keep hub walled off whenever captiveBall is enabled so no oversized central skylight exists!
+  if (goalMode === 'outer_exit' && !captiveBall) {
     activeSet.add(hubId);
   }
 
@@ -704,15 +767,36 @@ export function generatePolarMazeGraph(params = {}) {
   if (goalMode === 'outer_exit') braidExclude.add(exitId);
   applyBraiding(openSet, Array.from(activeSet), activeAdj, braidExclude, braidPct, rng);
 
-  // In center_star mode, open EXACTLY ONE doorway from hub to ring 0 at the north (+PI/2) sector
+  // In center_star mode:
+  // - Normal mode: open 1 doorway from hub to ring 0 at north (+PI/2)
+  // - Captive ball mode: ring 0 is a 360-deg circular Goal Orbit Track around the closed Star Hub, entered via 1 north doorway from ring 1!
+  let goalId = exitId;
   if (goalMode === 'center_star') {
-    let doorS = 0;
-    let bestDoorDiff = Infinity;
-    for (let s = 0; s < sectors[0]; s++) {
-      const d = normalizeAngleDiff(sectorMidAngle(0, s), Math.PI * 0.5);
-      if (d < bestDoorDiff) { bestDoorDiff = d; doorS = s; }
+    if (usePolarOrbitRing) {
+      for (let s = 0; s < sectors[0]; s++) {
+        openSet.add(edgeKey(cellId(0, s), cellId(0, (s + 1) % sectors[0])));
+      }
+      const ratio1 = sectors[1] / sectors[0];
+      let bestC1 = 0;
+      let bestDiff = Infinity;
+      for (let cs = 0; cs < sectors[1]; cs++) {
+        const d = normalizeAngleDiff(sectorMidAngle(1, cs), Math.PI * 0.5);
+        if (d < bestDiff) { bestDiff = d; bestC1 = cs; }
+      }
+      const parentS0 = Math.floor(bestC1 / ratio1);
+      polarOrbitDoorId = cellId(0, parentS0);
+      openSet.add(edgeKey(polarOrbitDoorId, cellId(1, bestC1)));
+      goalId = polarOrbitDoorId;
+    } else {
+      let doorS = 0;
+      let bestDoorDiff = Infinity;
+      for (let s = 0; s < sectors[0]; s++) {
+        const d = normalizeAngleDiff(sectorMidAngle(0, s), Math.PI * 0.5);
+        if (d < bestDoorDiff) { bestDoorDiff = d; doorS = s; }
+      }
+      openSet.add(edgeKey(hubId, cellId(0, doorS)));
+      goalId = hubId;
     }
-    openSet.add(edgeKey(hubId, cellId(0, doorS)));
   }
 
   const arcWalls = [];
@@ -776,14 +860,21 @@ export function generatePolarMazeGraph(params = {}) {
     }
   };
 
+  const ballStartPos = {
+    x: rMid(outerR) * Math.cos(thetaEntrance),
+    y: rMid(outerR) * Math.sin(thetaEntrance)
+  };
+
   // Solve shortest path via BFS and sample orthogonal radial + curved arc waypoints (never clips wall corners)
   const bfsPath = solveBfs(nodeCount, fullAdj, openSet, entranceId, goalId);
   const solutionWaypointsMm = [];
   if (bfsPath.length > 0) {
-    solutionWaypointsMm.push({
-      x: (R_outer + 2.2) * Math.cos(thetaEntrance),
-      y: (R_outer + 2.2) * Math.sin(thetaEntrance)
-    });
+    if (!captiveBall) {
+      solutionWaypointsMm.push({
+        x: (R_outer + 2.2) * Math.cos(thetaEntrance),
+        y: (R_outer + 2.2) * Math.sin(thetaEntrance)
+      });
+    }
 
     for (let i = 0; i < bfsPath.length; i++) {
       const cur = nodeMeta[bfsPath[i]];
@@ -825,7 +916,11 @@ export function generatePolarMazeGraph(params = {}) {
       }
     }
 
-    if (goalMode === 'outer_exit' && exitDoorway) {
+    if (usePolarOrbitRing && polarOrbitDoorId >= 0) {
+      const doorMeta = nodeMeta[polarOrbitDoorId];
+      const doorAng = sectorMidAngle(0, doorMeta.s);
+      pushPolarArcSamples(solutionWaypointsMm, rMid(0), doorAng, doorAng + Math.PI * 0.95);
+    } else if (goalMode === 'outer_exit' && exitDoorway && !captiveBall) {
       solutionWaypointsMm.push({
         x: (R_outer + 2.2) * Math.cos(exitDoorway.theta),
         y: (R_outer + 2.2) * Math.sin(exitDoorway.theta)
@@ -835,6 +930,9 @@ export function generatePolarMazeGraph(params = {}) {
 
   return {
     shape: 'polar',
+    captiveBall,
+    ballStartPos,
+    hubExcludedFromBall: captiveBall,
     widthMm: R_outer * 2,
     depthMm: R_outer * 2,
     diameterMm: R_outer * 2,

@@ -29,6 +29,7 @@ export function computeStylusMetrics(channelWidthMm, cfg = {}) {
   );
 
   return {
+    targetOpeningMm: safeChannel,
     tipDiameterMm,
     clearancePerSideMm,
     pinLengthMm,
@@ -121,7 +122,9 @@ function buildFlatWand(metrics, cfg) {
   const L = lengthMm;
   const R_grip = gripDiameterMm * 0.5;
   const tipR = tipDiameterMm * 0.5;
-  const R_neck = Math.max(tipR * 1.25, tipR + 0.35);
+  // Cap neck radius so the whole pin section fits through narrow captive-ball slots
+  const maxNeckR = Math.max(tipR * 1.04, ((metrics.targetOpeningMm || gripDiameterMm) - 0.42) * 0.5);
+  const R_neck = Math.min(maxNeckR, Math.max(tipR * 1.25, tipR + 0.35));
 
   const gripEnd = Math.max(12, L - pinLengthMm - 16);
   const grooveEnd = Math.max(10, gripEnd - 2);
@@ -233,7 +236,9 @@ function buildUprightWand(metrics) {
   const L = lengthMm;
   const R_grip = gripDiameterMm * 0.5;
   const tipR = tipDiameterMm * 0.5;
-  const R_neck = Math.max(tipR * 1.25, tipR + 0.35);
+  // Cap neck radius so the whole pin section fits through narrow captive-ball slots
+  const maxNeckR = Math.max(tipR * 1.04, ((metrics.targetOpeningMm || gripDiameterMm) - 0.42) * 0.5);
+  const R_neck = Math.min(maxNeckR, Math.max(tipR * 1.25, tipR + 0.35));
   const R_base = Math.max(6.8, R_grip * 1.38);
 
   const flareEnd = Math.max(5.5, (R_base - R_grip) * 1.45);

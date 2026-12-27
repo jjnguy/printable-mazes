@@ -4,9 +4,139 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=2';
+import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=3';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
+const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/* ============================================================================
+ * Print-in-Place Captive Ball & 45-Degree Retaining Lip
+ * ============================================================================ */
+
+/**
+ * minChannelMm: narrowest passage the ball must roll through (sizes the ball).
+ * maxChannelMm: widest corridor the ball can sit in (sizes the lip so the ball can never lift out).
+ */
+export function computeCaptiveBallMetrics(minChannelMm, maxChannelMm, wallHeightMm, cfg = {}) {
+  const Wmin = Math.max(3.4, Number(minChannelMm) || 6.0);
+  const Wmax = Math.max(Wmin, Number(maxChannelMm) || Wmin);
+  const zGap = clampNum(Number(cfg.ballClearanceMm) || 0.22, 0.16, 0.40);
+  const radClear = Math.max(0.42, zGap * 1.9);
+  const ballDiameterMm = Number(clampNum(Wmin - 2 * radClear, 2.5, Math.min(11.5, Wmin - 0.84)).toFixed(2));
+  const R = ballDiameterMm * 0.5;
+
+  const retentionPerSide = clampNum(ballDiameterMm * 0.10, 0.38, 0.85);
+  const maxLipForSlot = Math.max(0.65, (Wmin - 1.8) * 0.5);
+  const lipOverhangMm = Number(
+    clampNum((Wmax - ballDiameterMm) * 0.5 + retentionPerSide, 0.72, maxLipForSlot).toFixed(2)
+  );
+  const slotWidthMm = Number(Math.max(1.8, Wmin - 2 * lipOverhangMm).toFixed(2));
+  const maxSlotWidthMm = Number(Math.max(1.8, Wmax - 2 * lipOverhangMm).toFixed(2));
+
+  // 45-deg lip surface must stay >= lipClearance away from the ball sphere at every height
+  const lipClearanceMm = Math.max(0.35, zGap * 1.5);
+  const lipStartOffsetMm = Number((1.24 * R + 1.415 * lipClearanceMm + zGap).toFixed(2));
+  const lipTopRimMm = 0.65;
+  const minWallHeightMm = Number((lipStartOffsetMm + lipOverhangMm + lipTopRimMm).toFixed(2));
+  const effectiveWallHeightMm = Number(Math.max(Number(wallHeightMm) || 4.0, minWallHeightMm).toFixed(2));
+
+  return {
+    ballDiameterMm,
+    ballRadiusMm: R,
+    zGapMm: zGap,
+    radialClearanceMm: Number(((Wmin - ballDiameterMm) * 0.5).toFixed(2)),
+    lipOverhangMm,
+    slotWidthMm,
+    maxSlotWidthMm,
+    retentionOverlapMm: Number((ballDiameterMm - maxSlotWidthMm).toFixed(2)),
+    lipStartOffsetMm,
+    minWallHeightMm,
+    effectiveWallHeightMm
+  };
+}
+
+/**
+ * Watertight print-in-place ball: flat release pad + 45-deg support-free cone into a sphere + dome cap.
+ * Three.js Y-up: (X = x2D, Y = height, Z = -y2D).
+ */
+export function buildCaptiveBallGeometry(cx2D, cy2D, baseHeightMm, ballMetrics) {
+  const bx = cx2D;
+  const bz = -cy2D;
+  const R = ballMetrics.ballRadiusMm;
+  const yBot = baseHeightMm + ballMetrics.zGapMm;
+  const yCenter = yBot + 0.82 * R;
+
+  const profile = [];
+  const rPad = (0.70710678 - (0.82 - 0.70710678)) * R;
+  profile.push({ y: yBot, r: rPad });
+  const y45 = yCenter - 0.70710678 * R;
+  const r45 = 0.70710678 * R;
+  profile.push({ y: (yBot + y45) * 0.5, r: (rPad + r45) * 0.5 });
+  const phiStart = -Math.PI * 0.25;
+  const phiEnd = Math.PI * 0.44;
+  const latSteps = 14;
+  for (let k = 0; k <= latSteps; k++) {
+    const phi = phiStart + ((phiEnd - phiStart) * k) / latSteps;
+    profile.push({ y: yCenter + R * Math.sin(phi), r: Math.max(0.08 * R, R * Math.cos(phi)) });
+  }
+  const yTop = yCenter + 0.988 * R;
+
+  const segs = 28;
+  const rings = profile.map(({ y, r }) => {
+    const ring = [];
+    for (let j = 0; j < segs; j++) {
+      const th = (j / segs) * Math.PI * 2;
+      ring.push([bx + r * Math.cos(th), y, bz - r * Math.sin(th)]);
+    }
+    return ring;
+  });
+
+  const positions = [];
+  const pushTri = (a, b, c) => {
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  };
+  for (let i = 0; i < rings.length - 1; i++) {
+    const r0 = rings[i];
+    const r1 = rings[i + 1];
+    for (let j = 0; j < segs; j++) {
+      const jn = (j + 1) % segs;
+      pushTri(r0[j], r0[jn], r1[jn]);
+      pushTri(r0[j], r1[jn], r1[j]);
+    }
+  }
+  const botCenter = [bx, yBot, bz];
+  const first = rings[0];
+  for (let j = 0; j < segs; j++) pushTri(botCenter, first[(j + 1) % segs], first[j]);
+  const topPole = [bx, yTop, bz];
+  const last = rings[rings.length - 1];
+  for (let j = 0; j < segs; j++) pushTri(topPole, last[j], last[(j + 1) % segs]);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  return geo;
+}
+
+function concatNonIndexedGeometries(geos) {
+  const valid = geos.filter(Boolean);
+  if (!valid.length) return null;
+  if (valid.length === 1) return valid[0];
+  let total = 0;
+  for (const g of valid) total += g.attributes.position.array.length;
+  const merged = new Float32Array(total);
+  let off = 0;
+  for (const g of valid) {
+    merged.set(g.attributes.position.array, off);
+    off += g.attributes.position.array.length;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(merged, 3));
+  out.computeVertexNormals();
+  out.computeBoundingBox();
+  return out;
+}
 
 /* ============================================================================
  * 2D Polygon & Clipper Utilities (mm in float, microns in Clipper)
@@ -522,6 +652,7 @@ export function buildMazePrintModel(cfg = {}) {
 
   const shape = cfg.shape === 'polar' ? 'polar' : 'rect';
   const roundJoins = cfg.wallJoin !== 'square';
+  const captiveBall = Boolean(cfg.captiveBall);
 
   const graph = shape === 'polar'
     ? generatePolarMazeGraph({
@@ -532,7 +663,8 @@ export function buildMazePrintModel(cfg = {}) {
         goalMode: cfg.goalMode,
         algorithm: cfg.algorithm,
         braidPct: cfg.braidPct,
-        seed: cfg.seed
+        seed: cfg.seed,
+        captiveBall
       })
     : generateRectMazeGraph({
         cols: cfg.complexity,
@@ -545,7 +677,8 @@ export function buildMazePrintModel(cfg = {}) {
         entrancePos: cfg.entrancePos,
         algorithm: cfg.algorithm,
         braidPct: cfg.braidPct,
-        seed: cfg.seed
+        seed: cfg.seed,
+        captiveBall
       });
 
   const T = graph.wallThicknessMm;
@@ -553,6 +686,7 @@ export function buildMazePrintModel(cfg = {}) {
 
   let basePaths = [];
   let wallPaths = [];
+  let playableAreaPaths = [];
   const rawMarkerPolys = [];
   const earTabPolys = [];
 
@@ -596,10 +730,43 @@ export function buildMazePrintModel(cfg = {}) {
       const seg = graph.wallSegments[i];
       wallPolys.push(makeThickSegmentPoly(seg.x0, seg.y0, seg.x1, seg.y1, seg.thickness, roundJoins, 8));
     }
+    if (graph.centerPost) {
+      const cp = graph.centerPost;
+      wallPolys.push(
+        makeRoundedRectPoly(
+          cp.cx - cp.width * 0.5,
+          cp.cy - cp.depth * 0.5,
+          cp.cx + cp.width * 0.5,
+          cp.cy + cp.depth * 0.5,
+          Math.min(cp.width, cp.depth) * 0.35,
+          6
+        )
+      );
+    }
 
     const interiorWalls = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
     const combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWalls);
-    wallPaths = clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
+    // Captive ball: keep the outer perimeter closed so the ball can never roll out of the maze
+    wallPaths = captiveBall
+      ? combinedWalls
+      : clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
+
+    playableAreaPaths = toClipperPaths([innerPoly]);
+    if (captiveBall && graph.starCourtyardRect) {
+      const sr = graph.starCourtyardRect;
+      playableAreaPaths = clipperExecutePaths(
+        CL.ClipType.ctDifference,
+        playableAreaPaths,
+        toClipperPaths([makeRectPoly(sr.x0, sr.y0, sr.x1, sr.y1)])
+      );
+    }
+    if (captiveBall && graph.hubExcludedFromBall) {
+      playableAreaPaths = clipperExecutePaths(
+        CL.ClipType.ctDifference,
+        playableAreaPaths,
+        toClipperPaths([makeCirclePoly(0, 0, graph.hubRadiusMm + T * 0.5, 64)])
+      );
+    }
 
     // Centered external Entrance threshold porch tab & directional block arrow aligned dead-center with the entrance opening
     const entDoorW = graph.entranceDoorway.w;
@@ -692,7 +859,27 @@ export function buildMazePrintModel(cfg = {}) {
 
     const interiorWalls = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
     const combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWalls);
-    wallPaths = clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
+    // Captive ball: keep the outer perimeter closed so the ball can never roll out of the maze
+    wallPaths = captiveBall
+      ? combinedWalls
+      : clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
+
+    playableAreaPaths = toClipperPaths([innerPoly]);
+    if (captiveBall && graph.starCourtyardRect) {
+      const sr = graph.starCourtyardRect;
+      playableAreaPaths = clipperExecutePaths(
+        CL.ClipType.ctDifference,
+        playableAreaPaths,
+        toClipperPaths([makeRectPoly(sr.x0, sr.y0, sr.x1, sr.y1)])
+      );
+    }
+    if (captiveBall && graph.hubExcludedFromBall) {
+      playableAreaPaths = clipperExecutePaths(
+        CL.ClipType.ctDifference,
+        playableAreaPaths,
+        toClipperPaths([makeCirclePoly(0, 0, graph.hubRadiusMm + T * 0.5, 64)])
+      );
+    }
 
     // Centered external Entrance porch tab & radially inward block arrow aligned dead-center with the polar entrance opening
     const entDoorW = graph.entranceDoorway.widthMm;
@@ -728,9 +915,17 @@ export function buildMazePrintModel(cfg = {}) {
   }
 
   // Central Star Sanctuary marker (clipped strictly clear of chamber walls!)
-  if (graph.goalMode === 'center_star' && graph.chamberCenter) {
+  let postTopStarPaths = [];
+  if (captiveBall && graph.centerPost) {
+    // Compact 2x2 captive chambers: raised star emblem on top of the central retaining post
+    const rPostStar = Math.max(1.2, Math.min(graph.centerPost.width, graph.centerPost.depth) * 0.45);
+    postTopStarPaths = toClipperPaths([
+      makeStarPoly(graph.centerPost.cx, graph.centerPost.cy, rPostStar, rPostStar * 0.44, 5, Math.PI * 0.5)
+    ]);
+  } else if (graph.goalMode === 'center_star' && graph.chamberCenter) {
     const sCham = Math.min(graph.chamberWidthMm, graph.chamberDepthMm);
-    const rStarOuter = Math.max(2.2, sCham * 0.36);
+    const starRatio = captiveBall && graph.starCourtyardRect ? 0.42 : 0.36;
+    const rStarOuter = Math.max(1.8, sCham * starRatio);
     const rStarInner = rStarOuter * 0.43;
     const starPoly = makeStarPoly(graph.chamberCenter.x, graph.chamberCenter.y, rStarOuter, rStarInner, 5, Math.PI * 0.5);
     let starPaths = toClipperPaths([starPoly]);
@@ -771,9 +966,16 @@ export function buildMazePrintModel(cfg = {}) {
     markerPaths = clipperExecutePaths(CL.ClipType.ctIntersection, markerPaths, basePaths);
   }
 
-  // Extrude 3 watertight 3D geometries (0.06mm sink eliminates coplanar Z-fighting & guarantees solid slicing)
+  // Extrude watertight 3D geometries (0.06mm sink eliminates coplanar Z-fighting & guarantees solid slicing)
   const baseH = Math.max(1.0, Number(cfg.baseHeightMm) || 2.0);
-  const wallH = Math.max(1.5, Number(cfg.wallHeightMm) || 4.0);
+  const rawWallH = Math.max(1.5, Number(cfg.wallHeightMm) || 4.0);
+  const maxChannelMm = shape === 'polar'
+    ? Math.max(graph.channelWidthMm, graph.channelW_r)
+    : Math.max(graph.channelWidthMm, graph.channelW_x, graph.channelW_y);
+  const ballMetrics = captiveBall
+    ? computeCaptiveBallMetrics(graph.channelWidthMm, maxChannelMm, rawWallH, cfg)
+    : null;
+  const wallH = ballMetrics ? ballMetrics.effectiveWallHeightMm : rawWallH;
   const markerRaise = Math.min(
     Math.max(0.4, Number(cfg.markerRaiseMm) || 1.2),
     Math.max(0.4, wallH - 0.35)
@@ -785,20 +987,54 @@ export function buildMazePrintModel(cfg = {}) {
   const markerTree = markerPaths.length ? clipperExecuteTree(CL.ClipType.ctUnion, markerPaths) : null;
 
   const baseGeo = extrudePolyTreeToGeometry(baseTree, 0, baseH);
-  const markerGeo = markerTree
+  let markerGeo = markerTree
     ? extrudePolyTreeToGeometry(markerTree, Math.max(0.02, baseH - sink), baseH + markerRaise)
     : null;
-  const wallGeo = wallTree
-    ? extrudePolyTreeToGeometry(wallTree, Math.max(0.02, baseH - sink), baseH + wallH)
-    : null;
+  if (postTopStarPaths.length) {
+    const postStarTree = clipperExecuteTree(CL.ClipType.ctUnion, postTopStarPaths);
+    const postStarGeo = extrudePolyTreeToGeometry(postStarTree, baseH + wallH - 0.05, baseH + wallH + 0.55);
+    markerGeo = concatNonIndexedGeometries([markerGeo, postStarGeo]);
+  }
+
+  let wallGeo = null;
+  let ballGeo = null;
+  if (ballMetrics && wallTree) {
+    // Vertical walls up to the lip start, then a stair of K tiers whose inner corners sit exactly on a
+    // 45-degree line (support-free) until the full lip overhang is reached; top tier rises to the wall top.
+    const lipStartZ = baseH + ballMetrics.lipStartOffsetMm;
+    const wallTopZ = baseH + wallH;
+    const K = 5;
+    const step = ballMetrics.lipOverhangMm / K;
+    const zOverlap = 0.03;
+    const corridorPaths = clipperExecutePaths(CL.ClipType.ctDifference, playableAreaPaths, wallPaths);
+    const tierGeos = [extrudePolyTreeToGeometry(wallTree, Math.max(0.02, baseH - sink), lipStartZ + step)];
+    for (let k = 1; k <= K; k++) {
+      const band = step * k;
+      const openSlot = clipperOffsetPaths(corridorPaths, -band, CL.JoinType.jtRound);
+      const lipBand = clipperExecutePaths(CL.ClipType.ctDifference, corridorPaths, openSlot);
+      const tierPaths = clipperExecutePaths(CL.ClipType.ctUnion, wallPaths, lipBand);
+      const tierTree = clipperExecuteTree(CL.ClipType.ctUnion, tierPaths);
+      const zBot = lipStartZ + step * k - zOverlap;
+      const zTop = k < K ? lipStartZ + step * (k + 1) : Math.max(wallTopZ, lipStartZ + step * K + 0.4);
+      const tGeo = extrudePolyTreeToGeometry(tierTree, zBot, zTop);
+      if (tGeo) tierGeos.push(tGeo);
+    }
+    wallGeo = concatNonIndexedGeometries(tierGeos);
+    ballGeo = buildCaptiveBallGeometry(graph.ballStartPos.x, graph.ballStartPos.y, baseH, ballMetrics);
+  } else {
+    wallGeo = wallTree
+      ? extrudePolyTreeToGeometry(wallTree, Math.max(0.02, baseH - sink), baseH + wallH)
+      : null;
+  }
 
   let triCount = 0;
-  for (const g of [baseGeo, markerGeo, wallGeo]) {
+  for (const g of [baseGeo, markerGeo, wallGeo, ballGeo]) {
     if (g) triCount += g.attributes.position.count / 3;
   }
 
+  const solY = ballMetrics ? baseH + ballMetrics.lipStartOffsetMm * 0.55 : baseH + wallH * 0.55;
   const solutionPoints3D = graph.solutionWaypointsMm.map(
-    (p) => new THREE.Vector3(p.x, baseH + wallH * 0.55, -p.y)
+    (p) => new THREE.Vector3(p.x, solY, -p.y)
   );
 
   return {
@@ -806,6 +1042,8 @@ export function buildMazePrintModel(cfg = {}) {
     baseGeo,
     markerGeo,
     wallGeo,
+    ballGeo,
+    ballMetrics,
     solutionPoints3D,
     stats: {
       widthMm: graph.widthMm,
@@ -814,7 +1052,10 @@ export function buildMazePrintModel(cfg = {}) {
       markerTopMm: markerGeo ? baseH + markerRaise : baseH,
       wallTopMm: baseH + wallH,
       totalHeightMm: baseH + wallH,
+      effectiveWallHeightMm: wallH,
+      wallRaisedForBall: Boolean(ballMetrics && wallH > rawWallH + 0.01),
       channelWidthMm: graph.channelWidthMm,
+      captiveBall,
       solutionSteps: graph.solutionSteps,
       triangles: Math.round(triCount),
       colsOrRings: shape === 'polar' ? `${graph.rings} rings` : `${graph.cols}×${graph.rows}`,
