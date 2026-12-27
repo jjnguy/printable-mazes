@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link rel="stylesheet" href="styles.css?v=4" />
   <script type="importmap">
   {
     "imports": {
@@ -53,7 +53,7 @@
           🎨 <span class="btn-text-desktop">Full Set</span> ZIP
         </button>
         <button id="btnExportStl" class="btn btn-primary" type="button" title="Download single connected binary STL for the maze ready to slice flat">
-          ⬇ <span class="btn-text-desktop">Export Maze</span> STL
+          ⬇ <span class="btn-text-desktop" id="exportMazeBtnLabel">Export Maze</span> STL
         </button>
         <button id="btnToggleRightDesktop" class="btn btn-secondary desktop-only" type="button" title="Collapse or expand the right customize pane">
           ⚙️ Customize ▸
@@ -108,6 +108,7 @@
             <button type="button" class="chip-btn" data-preset="expert-24">Expert 24×24</button>
             <button type="button" class="chip-btn" data-preset="travel-tether">Travel Tether</button>
             <button type="button" class="chip-btn" data-preset="captive-ball">⚪ Ball Roller</button>
+            <button type="button" class="chip-btn" data-preset="chained-travel">🔗 Chained Travel</button>
           </div>
         </section>
 
@@ -413,6 +414,35 @@
 
           <button id="btnExportStylusCard" class="btn btn-primary btn-block" type="button">⬇ Download Matching Stylus STL</button>
         </section>
+
+        <!-- 5. Tether Chain (One-Pass) -->
+        <section class="card">
+          <div class="card-header">
+            <h2>🔗 Tether Chain (One-Pass)</h2>
+            <span class="badge-pill" id="chainBadge">Off</span>
+          </div>
+          <label class="toggle-inline">
+            <input type="checkbox" id="chkStylusChain" />
+            <span>Print-in-Place Chain to Stylus</span>
+          </label>
+          <div id="chainControlsGroup" class="controls-body disabled">
+            <div class="control-group">
+              <label for="inp-chainLengthMm">
+                <span>Chain Length</span>
+                <span class="val" id="val-chainLengthMm">230 mm</span>
+              </label>
+              <input type="range" id="inp-chainLengthMm" min="140" max="360" step="10" value="230" />
+            </div>
+            <div class="control-group">
+              <label for="inp-chainClearanceMm">
+                <span>Link Clearance Gap</span>
+                <span class="val" id="val-chainClearanceMm">0.35 mm</span>
+              </label>
+              <input type="range" id="inp-chainClearanceMm" min="0.25" max="0.50" step="0.05" value="0.35" />
+            </div>
+            <small class="hint" id="chainFitHint">Links maze &amp; stylus flat on the build plate for support-free one-pass printing.</small>
+          </div>
+        </section>
       </aside>
     </div>
   </div>
@@ -498,6 +528,6 @@
     <form method="dialog"><button class="btn btn-secondary" type="submit">Close</button></form>
   </dialog>
 
-  <script type="module" src="app.js?v=3"></script>
+  <script type="module" src="app.js?v=4"></script>
 </body>
 </html>

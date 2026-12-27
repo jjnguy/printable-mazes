@@ -8,9 +8,10 @@ import {
   buildMazePrintModel,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=3';
-import { buildStylusModel } from './stylusGenerator.js?v=3';
-import { initIntroModal } from './introModal.js?v=3';
+} from './mazeGenerators.js?v=4';
+import { buildStylusModel } from './stylusGenerator.js?v=4';
+import { buildChainModel } from './chainGenerator.js?v=4';
+import { initIntroModal } from './introModal.js?v=4';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -24,11 +25,13 @@ const PALETTES = {
     monoWall: 0xe38a6e,
     monoStylus: 0xd87b60,
     monoBall: 0xf7efe6,
+    monoChain: 0xd98a70,
     swapBase: 0x3b2c28,
     swapMarker: 0xd47254,
     swapWall: 0xf7efe6,
     swapStylus: 0xd47254,
-    swapBall: 0xf5c542
+    swapBall: 0xf5c542,
+    swapChain: 0xd47254
   },
   slate: {
     label: 'Cobalt & Ice',
@@ -37,11 +40,13 @@ const PALETTES = {
     monoWall: 0x6f8eef,
     monoStylus: 0x5c7be0,
     monoBall: 0xf0f5ff,
+    monoChain: 0x6f8eef,
     swapBase: 0x1e2b4f,
     swapMarker: 0x5e7ce2,
     swapWall: 0xeef4ff,
     swapStylus: 0x5e7ce2,
-    swapBall: 0xfbbf24
+    swapBall: 0xfbbf24,
+    swapChain: 0x5e7ce2
   },
   sage: {
     label: 'Sage Mint',
@@ -50,11 +55,13 @@ const PALETTES = {
     monoWall: 0x6cab8a,
     monoStylus: 0x5c9b7a,
     monoBall: 0xf4faf5,
+    monoChain: 0x6cab8a,
     swapBase: 0x243d31,
     swapMarker: 0x5e9e7d,
     swapWall: 0xf2f7f0,
     swapStylus: 0x5e9e7d,
-    swapBall: 0xf59e0b
+    swapBall: 0xf59e0b,
+    swapChain: 0x5e9e7d
   },
   ivory: {
     label: 'Matte Ivory & Gold',
@@ -63,11 +70,13 @@ const PALETTES = {
     monoWall: 0xf4efe6,
     monoStylus: 0xd4b270,
     monoBall: 0xd49b38,
+    monoChain: 0xd4b270,
     swapBase: 0xe9e3d8,
     swapMarker: 0xc8b89e,
     swapWall: 0xd49b38,
     swapStylus: 0xd49b38,
-    swapBall: 0x3b4863
+    swapBall: 0x3b4863,
+    swapChain: 0xd49b38
   },
   obsidian: {
     label: 'Obsidian & Gold',
@@ -76,11 +85,13 @@ const PALETTES = {
     monoWall: 0x3b4457,
     monoStylus: 0x47546e,
     monoBall: 0xf0b429,
+    monoChain: 0x60708f,
     swapBase: 0x1f2430,
     swapMarker: 0xf0b429,
     swapWall: 0x60708f,
     swapStylus: 0xf0b429,
-    swapBall: 0xf8fafc
+    swapBall: 0xf8fafc,
+    swapChain: 0xf0b429
   }
 };
 
@@ -107,7 +118,10 @@ function createDefaultConfig() {
     stylusTipRatio: 62,
     stylusLengthMm: 95,
     stylusGripMm: 9.5,
-    stylusEyelet: true
+    stylusEyelet: true,
+    stylusChain: false,
+    chainLengthMm: 230,
+    chainClearanceMm: 0.35
   };
 }
 
@@ -249,6 +263,38 @@ const PRESETS = {
       stylusGripMm: 9.5,
       stylusEyelet: true
     }
+  },
+  'chained-travel': {
+    seed: 'chain-9',
+    palette: 'sage',
+    cfg: {
+      ...createDefaultConfig(),
+      shape: 'rect',
+      goalMode: 'center_star',
+      widthMm: 105,
+      depthMm: 105,
+      complexity: 10,
+      algorithm: 'backtracker',
+      braidPct: 0,
+      wallHeightMm: 4.0,
+      wallThicknessMm: 1.6,
+      outerWallExtraMm: 0.6,
+      baseHeightMm: 2.0,
+      wallJoin: 'round',
+      hangingLoop: 'none',
+      entrancePos: 'bottom_center',
+      markerRaiseMm: 1.2,
+      captiveBall: false,
+      ballClearanceMm: 0.22,
+      stylusMode: 'flat_wand',
+      stylusTipRatio: 62,
+      stylusLengthMm: 85,
+      stylusGripMm: 9.0,
+      stylusEyelet: false,
+      stylusChain: true,
+      chainLengthMm: 220,
+      chainClearanceMm: 0.35
+    }
   }
 };
 
@@ -285,7 +331,10 @@ const SHARE_KEY_MAP = [
   ['stylusTipRatio', 'tr'],
   ['stylusLengthMm', 'sl'],
   ['stylusGripMm', 'sg'],
-  ['stylusEyelet', 'se']
+  ['stylusEyelet', 'se'],
+  ['stylusChain', 'sc'],
+  ['chainLengthMm', 'cl'],
+  ['chainClearanceMm', 'cg']
 ];
 
 const state = {
@@ -302,7 +351,8 @@ const state = {
   activePreset: 'classic-star',
   cfg: createDefaultConfig(),
   lastMaze: null,
-  lastStylus: null
+  lastStylus: null,
+  lastChain: null
 };
 
 const historyState = {
@@ -314,7 +364,7 @@ const historyState = {
 };
 
 let scene, camera, renderer, orbit;
-let mazeGroup, stylusGroup, solutionGroup, plateGroup;
+let mazeGroup, stylusGroup, chainGroup, solutionGroup, plateGroup;
 let materials = null;
 let rebuildTimer = null;
 let introModalController = null;
@@ -360,7 +410,10 @@ function sanitizeConfigObject(rawCfg) {
     stylusTipRatio: Math.round(clampNum(c.stylusTipRatio, 40, 80, def.stylusTipRatio)),
     stylusLengthMm: Math.round(clampNum(c.stylusLengthMm, 60, 140, def.stylusLengthMm)),
     stylusGripMm: clampNum(c.stylusGripMm, 7.0, 14.0, def.stylusGripMm),
-    stylusEyelet: typeof c.stylusEyelet === 'boolean' ? c.stylusEyelet : def.stylusEyelet
+    stylusEyelet: typeof c.stylusEyelet === 'boolean' ? c.stylusEyelet : def.stylusEyelet,
+    stylusChain: typeof c.stylusChain === 'boolean' ? c.stylusChain : def.stylusChain,
+    chainLengthMm: Math.round(clampNum(c.chainLengthMm, 140, 360, def.chainLengthMm) / 10) * 10,
+    chainClearanceMm: Number((Math.round(clampNum(c.chainClearanceMm, 0.25, 0.50, def.chainClearanceMm) / 0.05) * 0.05).toFixed(2))
   };
 
   if (out.markerRaiseMm > out.wallHeightMm - 0.35) {
@@ -735,6 +788,7 @@ function initScene() {
     marker: new THREE.MeshPhysicalMaterial({ color: 0xd87b60, roughness: 0.34, metalness: 0.08, clearcoat: 0.22 }),
     wall: new THREE.MeshPhysicalMaterial({ color: 0xe38a6e, roughness: 0.30, metalness: 0.08, clearcoat: 0.26 }),
     stylus: new THREE.MeshPhysicalMaterial({ color: 0xd87b60, roughness: 0.28, metalness: 0.08, clearcoat: 0.28 }),
+    chain: new THREE.MeshPhysicalMaterial({ color: 0xd98a70, roughness: 0.34, metalness: 0.12, clearcoat: 0.24 }),
     ball: new THREE.MeshPhysicalMaterial({ color: 0xf7efe6, roughness: 0.22, metalness: 0.14, clearcoat: 0.42 }),
     solution: new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
@@ -750,9 +804,11 @@ function initScene() {
 
   mazeGroup = new THREE.Group();
   stylusGroup = new THREE.Group();
+  chainGroup = new THREE.Group();
   solutionGroup = new THREE.Group();
   scene.add(mazeGroup);
   scene.add(stylusGroup);
+  scene.add(chainGroup);
   scene.add(solutionGroup);
 
   window.addEventListener('resize', onWindowResize);
@@ -783,9 +839,10 @@ function applyMaterialPalette() {
   materials.marker.color.setHex(layersMode ? pal.swapMarker : pal.monoMarker);
   materials.wall.color.setHex(layersMode ? pal.swapWall : pal.monoWall);
   materials.stylus.color.setHex(layersMode ? pal.swapStylus : pal.monoStylus);
+  materials.chain.color.setHex(layersMode ? pal.swapChain : pal.monoChain);
   materials.ball.color.setHex(layersMode ? pal.swapBall : pal.monoBall);
 
-  for (const m of [materials.base, materials.marker, materials.wall, materials.stylus, materials.ball]) {
+  for (const m of [materials.base, materials.marker, materials.wall, materials.stylus, materials.chain, materials.ball]) {
     m.wireframe = state.wireframe;
   }
 }
@@ -794,6 +851,7 @@ function frameCameraForView() {
   if (!camera || !orbit) return;
   const box = new THREE.Box3();
   if (mazeGroup && mazeGroup.children.length > 0) box.expandByObject(mazeGroup);
+  if (chainGroup && chainGroup.visible && chainGroup.children.length > 0) box.expandByObject(chainGroup);
   if (state.showStylus && stylusGroup && stylusGroup.children.length > 0) box.expandByObject(stylusGroup);
   if (box.isEmpty()) {
     box.set(new THREE.Vector3(-60, 0, -60), new THREE.Vector3(60, 8, 60));
@@ -878,12 +936,13 @@ function rebuildNow(reframe = false) {
       ? mazeModel.ballMetrics.slotWidthMm
       : mazeModel.stats.channelWidthMm;
     const stylusCfg = mazeModel.ballMetrics
-      ? { ...state.cfg, wallHeightMm: mazeModel.stats.effectiveWallHeightMm }
-      : state.cfg;
+      ? { ...state.cfg, wallHeightMm: mazeModel.stats.effectiveWallHeightMm, stylusEyelet: state.cfg.stylusChain ? false : state.cfg.stylusEyelet }
+      : { ...state.cfg, stylusEyelet: state.cfg.stylusChain ? false : state.cfg.stylusEyelet };
     const stylusModel = buildStylusModel(stylusOpeningMm, stylusCfg);
 
     clearGroupMeshes(mazeGroup, true);
     clearGroupMeshes(stylusGroup, true);
+    clearGroupMeshes(chainGroup, true);
 
     if (mazeModel.baseGeo) {
       const m = new THREE.Mesh(mazeModel.baseGeo, materials.base);
@@ -910,9 +969,26 @@ function rebuildNow(reframe = false) {
       mazeGroup.add(m);
     }
 
-    // Offset stylus preview group neatly beside the maze without mutating stylusGeo vertices!
-    const xOffset = mazeModel.stats.widthMm * 0.5 + Math.max(15, stylusModel.metrics.gripDiameterMm * 1.55);
-    stylusGroup.position.set(xOffset, 0, 0);
+    let chainModel = null;
+    if (state.cfg.stylusChain) {
+      chainModel = buildChainModel(mazeModel, stylusModel, state.cfg);
+      stylusGroup.position.set(chainModel.stylusLayout.xSty, 0, -chainModel.stylusLayout.ySty);
+      if (chainModel.chainGeo) {
+        const cm = new THREE.Mesh(chainModel.chainGeo, materials.chain);
+        cm.castShadow = true;
+        cm.receiveShadow = true;
+        chainGroup.add(cm);
+      }
+      chainGroup.visible = true;
+      stylusGroup.visible = true;
+    } else {
+      chainGroup.visible = false;
+      // Offset stylus preview group neatly beside the maze without mutating stylusGeo vertices!
+      const xOffset = mazeModel.stats.widthMm * 0.5 + Math.max(15, stylusModel.metrics.gripDiameterMm * 1.55);
+      stylusGroup.position.set(xOffset, 0, 0);
+      stylusGroup.visible = state.showStylus;
+    }
+
     if (stylusModel.stylusGeo) {
       const sm = new THREE.Mesh(stylusModel.stylusGeo, materials.stylus);
       sm.castShadow = true;
@@ -925,13 +1001,13 @@ function rebuildNow(reframe = false) {
       tm.receiveShadow = true;
       stylusGroup.add(tm);
     }
-    stylusGroup.visible = state.showStylus;
 
     buildSolutionRibbon(mazeModel.solutionPoints3D, mazeModel.stats.channelWidthMm);
     solutionGroup.visible = state.showSolution;
 
     state.lastMaze = mazeModel;
     state.lastStylus = stylusModel;
+    state.lastChain = chainModel;
 
     updateStatsUI();
     if (reframe) frameCameraForView();
@@ -982,7 +1058,22 @@ function updateStatsUI() {
       gr.cols < state.cfg.complexity ? `${state.cfg.complexity} → ${gr.cols} fit` : `${gr.cols} cells`
     );
   }
-  setVal('statFootprint', `${ms.widthMm.toFixed(0)} × ${ms.depthMm.toFixed(0)} mm`);
+  const footprintEl = document.getElementById('statFootprint');
+  const ch = state.lastChain;
+  if (ch) {
+    const fp = ch.onePassFootprint;
+    setVal('statFootprint', `${fp.widthMm.toFixed(0)} × ${fp.depthMm.toFixed(0)} mm`);
+    footprintEl?.classList.toggle('stat-warn', !ch.metrics.fits220Bed);
+    setVal(
+      'chainFitHint',
+      `Actual: ${ch.metrics.actualLengthMm.toFixed(0)} mm (${ch.metrics.linkCount} links) · ${ch.metrics.linkWidthMm.toFixed(1)}×${ch.metrics.linkHeightMm.toFixed(2)} mm · Rec ≥ ${ch.metrics.recommendedLengthMm} mm · Bed: ${fp.widthMm.toFixed(0)}×${fp.depthMm.toFixed(0)} mm`
+    );
+  } else {
+    setVal('statFootprint', `${ms.widthMm.toFixed(0)} × ${ms.depthMm.toFixed(0)} mm`);
+    footprintEl?.classList.remove('stat-warn');
+    const recLen = Math.round(Math.max(160, Math.hypot(ms.widthMm, ms.depthMm) * 1.15) / 10) * 10;
+    setVal('chainFitHint', `Links maze & stylus flat for one-pass printing (Rec length ≥ ${recLen} mm).`);
+  }
   setVal('statHeight', `${ms.totalHeightMm.toFixed(1)} mm`);
   const bm = state.lastMaze.ballMetrics;
   if (bm) {
@@ -1001,7 +1092,8 @@ function updateStatsUI() {
     setVal('ballFitHint', 'Enable to embed a support-free ball at Start held by a 45° upper retaining lip.');
   }
   setVal('statSolution', `${ms.solutionSteps} steps`);
-  setVal('statTris', ms.triangles.toLocaleString());
+  const chainTris = ch?.chainGeo ? Math.round(ch.chainGeo.attributes.position.count / 3) : 0;
+  setVal('statTris', (ms.triangles + chainTris).toLocaleString());
   setVal('statSwaps', `${ms.baseTopMm.toFixed(2)} mm · ${ms.markerTopMm.toFixed(2)} mm`);
   setVal(
     'stylusFitHint',
@@ -1068,11 +1160,19 @@ function syncUIFromState() {
   setSlider('inp-stylusTipRatio', c.stylusTipRatio, `${c.stylusTipRatio}%`);
   setSlider('inp-stylusLengthMm', c.stylusLengthMm, `${c.stylusLengthMm} mm`);
   setSlider('inp-stylusGripMm', c.stylusGripMm, `${c.stylusGripMm.toFixed(1)} mm`);
+  setSlider('inp-chainLengthMm', c.chainLengthMm, `${c.chainLengthMm} mm`);
+  setSlider('inp-chainClearanceMm', c.chainClearanceMm, `${c.chainClearanceMm.toFixed(2)} mm`);
 
   const chkBall = document.getElementById('chkCaptiveBall');
   if (chkBall) chkBall.checked = c.captiveBall;
   setVal('ballBadge', c.captiveBall ? 'On' : 'Off');
   document.getElementById('ballControlsGroup')?.classList.toggle('disabled', !c.captiveBall);
+
+  const chkChain = document.getElementById('chkStylusChain');
+  if (chkChain) chkChain.checked = c.stylusChain;
+  setVal('chainBadge', c.stylusChain ? 'On' : 'Off');
+  document.getElementById('chainControlsGroup')?.classList.toggle('disabled', !c.stylusChain);
+  setVal('exportMazeBtnLabel', c.stylusChain ? 'Export One-Pass' : 'Export Maze');
 
   document.getElementById('selAlgorithm').value = c.algorithm;
   document.getElementById('selWallJoin').value = c.wallJoin;
@@ -1080,7 +1180,7 @@ function syncUIFromState() {
   document.getElementById('selEntrancePos').value = c.entrancePos;
   document.getElementById('selStylusMode').value = c.stylusMode;
 
-  document.getElementById('stylusEyeletGroup')?.classList.toggle('hidden-control', c.stylusMode === 'upright_wand');
+  document.getElementById('stylusEyeletGroup')?.classList.toggle('hidden-control', c.stylusMode === 'upright_wand' || c.stylusChain);
   document.getElementById('chkSquareLock').checked = state.squareLock;
   document.getElementById('chkStylusEyelet').checked = c.stylusEyelet;
   document.getElementById('chkBuildPlate').checked = state.showBuildPlate;
@@ -1129,9 +1229,32 @@ function getMazeSlug() {
   return `maze_${state.cfg.shape}_${compLabel}_seed${sanitizeSlug(state.seed)}`;
 }
 
+function clonePositionedStylus(stylusModel, stylusLayout) {
+  const out = [];
+  for (const raw of [stylusModel?.stylusGeo, stylusModel?.tetherGeo]) {
+    if (!raw) continue;
+    const g = raw.clone();
+    g.translate(stylusLayout.xSty, 0, -stylusLayout.ySty);
+    out.push(g);
+  }
+  return out;
+}
+
 function exportMazeSTL() {
   if (!state.lastMaze) return;
   const { baseGeo, markerGeo, wallGeo, ballGeo } = state.lastMaze;
+  if (state.lastChain && state.lastStylus) {
+    const posStylus = clonePositionedStylus(state.lastStylus, state.lastChain.stylusLayout);
+    const buf = exportGeometriesToBinarySTL(
+      [baseGeo, markerGeo, wallGeo, ballGeo, state.lastChain.chainGeo, ...posStylus],
+      `Printable Mazes Studio One-Pass Chained STL (Units: mm, Z-up, Seed: ${state.seed})`
+    );
+    posStylus.forEach((g) => g.dispose());
+    const filename = `${getMazeSlug()}_one_pass_chained.stl`;
+    triggerDownload(new Blob([buf], { type: 'application/octet-stream' }), filename);
+    showToast(`⬇ Exported ${filename}`);
+    return;
+  }
   const buf = exportGeometriesToBinarySTL(
     [baseGeo, markerGeo, wallGeo, ballGeo],
     `Printable Mazes Studio Maze STL (Units: mm, Z-up, Seed: ${state.seed})`
@@ -1154,7 +1277,7 @@ function exportStylusSTL() {
   showToast(`⬇ Exported ${filename}`);
 }
 
-function buildPrintManifest(cfg, mazeStats, stylusMetrics, seed, ballMetrics = null) {
+function buildPrintManifest(cfg, mazeStats, stylusMetrics, seed, ballMetrics = null, chainModel = null) {
   const orientationNote = cfg.stylusMode === 'upright_wand'
     ? 'Print upright on its flared flat base (NO supports; slopes kept < 42 deg). Add a 4-5mm brim if your bed adhesion is light.'
     : 'Print flat along the build plate on its beveled bottom strip (NO supports required!).';
@@ -1167,6 +1290,18 @@ function buildPrintManifest(cfg, mazeStats, stylusMetrics, seed, ballMetrics = n
         `45-deg Lip / Slot:  ${ballMetrics.lipOverhangMm.toFixed(2)} mm overhang / ${ballMetrics.slotWidthMm.toFixed(2)} mm top slot`,
         `Effective Wall H:   ${mazeStats.effectiveWallHeightMm.toFixed(2)} mm`,
         'Break-free tip: Gently nudge the ball free with the matching stylus; use part4_captive_ball.stl for AMS/MMU multi-color prints.',
+        ''
+      ]
+    : [];
+
+  const chainSection = chainModel
+    ? [
+        '--- PRINT-IN-PLACE TETHER CHAIN ---',
+        `Actual Length / Links: ${chainModel.metrics.actualLengthMm.toFixed(1)} mm / ${chainModel.metrics.linkCount} links`,
+        `Link Profile (W x H):  ${chainModel.metrics.linkWidthMm.toFixed(2)} mm x ${chainModel.metrics.linkHeightMm.toFixed(2)} mm`,
+        `Link Clearance Gap:    ${chainModel.metrics.clearanceMm.toFixed(2)} mm`,
+        `One-Pass Footprint:    ${chainModel.onePassFootprint.widthMm.toFixed(0)} mm x ${chainModel.onePassFootprint.depthMm.toFixed(0)} mm`,
+        'Tip: Zero supports; gently flex each link free off the build plate. Use part5_tether_chain.stl & part6_connected_stylus.stl for AMS/MMU multi-color prints.',
         ''
       ]
     : [];
@@ -1184,6 +1319,7 @@ function buildPrintManifest(cfg, mazeStats, stylusMetrics, seed, ballMetrics = n
     `Shortest Solution:  ${mazeStats.solutionSteps} steps`,
     '',
     ...ballSection,
+    ...chainSection,
     '--- STYLUS FIT & CLEARANCE ---',
     `Corridor Width:     ${mazeStats.channelWidthMm.toFixed(2)} mm`,
     `Stylus Tip Ø:       ${stylusMetrics.tipDiameterMm.toFixed(2)} mm`,
@@ -1226,14 +1362,27 @@ async function exportFullSetZip() {
   const { baseGeo, markerGeo, wallGeo, ballGeo, ballMetrics, stats } = state.lastMaze;
   const { stylusGeo, tetherGeo, metrics } = state.lastStylus;
   const tipLabel = metrics.tipDiameterMm.toFixed(1).replace('.', 'p');
+  const ch = state.lastChain;
 
-  zip.file(`${slug}_maze_unified.stl`, exportGeometriesToBinarySTL([baseGeo, markerGeo, wallGeo, ballGeo]));
+  if (ch) {
+    const posStylus = clonePositionedStylus(state.lastStylus, ch.stylusLayout);
+    zip.file(
+      `${slug}_one_pass_maze_chain_stylus.stl`,
+      exportGeometriesToBinarySTL([baseGeo, markerGeo, wallGeo, ballGeo, ch.chainGeo, ...posStylus])
+    );
+    zip.file(`${slug}_maze_only.stl`, exportGeometriesToBinarySTL([baseGeo, markerGeo, wallGeo, ballGeo]));
+    zip.file(`${slug}_part5_tether_chain.stl`, exportGeometriesToBinarySTL([ch.chainGeo]));
+    zip.file(`${slug}_part6_connected_stylus.stl`, exportGeometriesToBinarySTL(posStylus));
+    posStylus.forEach((g) => g.dispose());
+  } else {
+    zip.file(`${slug}_maze_unified.stl`, exportGeometriesToBinarySTL([baseGeo, markerGeo, wallGeo, ballGeo]));
+  }
   zip.file(`${slug}_tracing_stylus_${tipLabel}mm.stl`, exportGeometriesToBinarySTL([stylusGeo, tetherGeo]));
   if (baseGeo) zip.file(`${slug}_part1_base_floor.stl`, exportGeometriesToBinarySTL([baseGeo]));
   if (markerGeo) zip.file(`${slug}_part2_goal_markers.stl`, exportGeometriesToBinarySTL([markerGeo]));
   if (wallGeo) zip.file(`${slug}_part3_maze_walls.stl`, exportGeometriesToBinarySTL([wallGeo]));
   if (ballGeo) zip.file(`${slug}_part4_captive_ball.stl`, exportGeometriesToBinarySTL([ballGeo]));
-  zip.file('PRINT_MANIFEST.txt', buildPrintManifest(state.cfg, stats, metrics, state.seed, ballMetrics));
+  zip.file('PRINT_MANIFEST.txt', buildPrintManifest(state.cfg, stats, metrics, state.seed, ballMetrics, ch));
 
   const blob = await zip.generateAsync({ type: 'blob' });
   const zipName = `${slug}_Full_Set.zip`;
@@ -1515,6 +1664,8 @@ function bindEvents() {
   bindSlider('inp-stylusTipRatio', 'stylusTipRatio');
   bindSlider('inp-stylusLengthMm', 'stylusLengthMm');
   bindSlider('inp-stylusGripMm', 'stylusGripMm');
+  bindSlider('inp-chainLengthMm', 'chainLengthMm');
+  bindSlider('inp-chainClearanceMm', 'chainClearanceMm');
 
   // Selects
   const bindSelect = (id, prop) => {
@@ -1547,6 +1698,19 @@ function bindEvents() {
     rebuildNow(false);
   });
 
+  document.getElementById('chkStylusChain').addEventListener('change', (e) => {
+    flushPendingHistoryBeforeDiscreteChange();
+    state.cfg.stylusChain = e.target.checked;
+    if (state.cfg.stylusChain) {
+      state.showStylus = true;
+      if (stylusGroup) stylusGroup.visible = true;
+    }
+    state.activePreset = detectMatchingPreset(extractSnapshot());
+    syncUIFromState();
+    pushHistorySnapshotNow();
+    rebuildNow(true);
+  });
+
   document.getElementById('chkStylusEyelet').addEventListener('change', (e) => {
     flushPendingHistoryBeforeDiscreteChange();
     state.cfg.stylusEyelet = e.target.checked;
@@ -1574,6 +1738,9 @@ function bindEvents() {
     state.cfg.stylusLengthMm = def.stylusLengthMm;
     state.cfg.stylusGripMm = def.stylusGripMm;
     state.cfg.stylusEyelet = def.stylusEyelet;
+    state.cfg.stylusChain = def.stylusChain;
+    state.cfg.chainLengthMm = def.chainLengthMm;
+    state.cfg.chainClearanceMm = def.chainClearanceMm;
     state.activePreset = detectMatchingPreset(extractSnapshot());
     syncUIFromState();
     pushHistorySnapshotNow();
@@ -1646,14 +1813,34 @@ window.__mazeStudioTest = {
       {
         name: 'polar_exit_captive_ball',
         cfg: { ...createDefaultConfig(), seed: 'test-cb5', shape: 'polar', goalMode: 'outer_exit', captiveBall: true, ballClearanceMm: 0.22, complexity: 6, widthMm: 120, depthMm: 120, wallHeightMm: 6.5, stylusMode: 'flat_wand' }
+      },
+      {
+        name: 'rect_star_chained_flat',
+        cfg: { ...createDefaultConfig(), seed: 'test-ch1', shape: 'rect', goalMode: 'center_star', stylusChain: true, chainLengthMm: 220, chainClearanceMm: 0.35, complexity: 10, widthMm: 105, depthMm: 105, stylusMode: 'flat_wand', stylusLengthMm: 85 }
+      },
+      {
+        name: 'rect_exit_chained_long_ball',
+        cfg: { ...createDefaultConfig(), seed: 'test-ch2', shape: 'rect', goalMode: 'outer_exit', captiveBall: true, ballClearanceMm: 0.22, stylusChain: true, chainLengthMm: 280, chainClearanceMm: 0.35, complexity: 10, widthMm: 110, depthMm: 110, wallHeightMm: 7.0, stylusMode: 'flat_wand', stylusLengthMm: 90 }
+      },
+      {
+        name: 'polar_star_chained_flat',
+        cfg: { ...createDefaultConfig(), seed: 'test-ch3', shape: 'polar', goalMode: 'center_star', stylusChain: true, chainLengthMm: 240, chainClearanceMm: 0.35, complexity: 7, widthMm: 120, depthMm: 120, stylusMode: 'flat_wand', stylusLengthMm: 90 }
+      },
+      {
+        name: 'rect_chained_upright_compact',
+        cfg: { ...createDefaultConfig(), seed: 'test-ch4', shape: 'rect', goalMode: 'center_star', stylusChain: true, chainLengthMm: 190, chainClearanceMm: 0.40, complexity: 8, widthMm: 85, depthMm: 85, stylusMode: 'upright_wand', stylusLengthMm: 85 }
       }
     ];
 
     const results = cases.map(({ name, cfg }) => {
       const maze = buildMazePrintModel(cfg);
       const stylusOpeningMm = maze.ballMetrics ? maze.ballMetrics.slotWidthMm : maze.stats.channelWidthMm;
-      const stylusCfg = maze.ballMetrics ? { ...cfg, wallHeightMm: maze.stats.effectiveWallHeightMm } : cfg;
+      const stylusCfg = maze.ballMetrics
+        ? { ...cfg, wallHeightMm: maze.stats.effectiveWallHeightMm, stylusEyelet: cfg.stylusChain ? false : cfg.stylusEyelet }
+        : { ...cfg, stylusEyelet: cfg.stylusChain ? false : cfg.stylusEyelet };
       const stylus = buildStylusModel(stylusOpeningMm, stylusCfg);
+      const chain = cfg.stylusChain ? buildChainModel(maze, stylus, cfg) : null;
+      const posStylus = chain ? clonePositionedStylus(stylus, chain.stylusLayout) : [];
 
       const isManifold = (chk) =>
         chk &&
@@ -1670,6 +1857,10 @@ window.__mazeStudioTest = {
       const markerCheck = maze.markerGeo ? validateBinarySTL(exportGeometriesToBinarySTL([maze.markerGeo])) : { ok: true, skipped: true };
       const ballCheck = maze.ballGeo ? validateBinarySTL(exportGeometriesToBinarySTL([maze.ballGeo])) : { skipped: true };
       const stylusCheck = validateBinarySTL(exportGeometriesToBinarySTL([stylus.stylusGeo, stylus.tetherGeo]));
+      const chainCheck = chain ? validateBinarySTL(exportGeometriesToBinarySTL([chain.chainGeo])) : { skipped: true };
+      const onePassCheck = chain
+        ? validateBinarySTL(exportGeometriesToBinarySTL([maze.baseGeo, maze.markerGeo, maze.wallGeo, maze.ballGeo, chain.chainGeo, ...posStylus]))
+        : { skipped: true };
       const tipFits = stylus.metrics.tipDiameterMm < stylusOpeningMm - 0.35;
       const solvable = maze.stats.solutionSteps >= 5;
 
@@ -1684,6 +1875,14 @@ window.__mazeStudioTest = {
         maze.ballMetrics.retentionOverlapMm >= 0.35 &&
         maze.ballMetrics.slotWidthMm >= 1.8 &&
         maze.ballMetrics.ballDiameterMm > maze.ballMetrics.maxSlotWidthMm + 0.35
+      );
+      const chainOk = !cfg.stylusChain || Boolean(
+        chain &&
+        chainCheck.ok &&
+        onePassCheck.ok &&
+        chain.metrics.actualLengthMm >= Math.hypot(maze.stats.widthMm, maze.stats.depthMm) * 0.95 &&
+        chain.metrics.minInterLinkGapMm >= cfg.chainClearanceMm - 0.05 &&
+        chain.metrics.minMazeClearanceMm >= 2.0
       );
 
       // Verify entrance (and optional exit) 3D arrow mesh X-center aligns dead-center with the open doorway
@@ -1724,11 +1923,11 @@ window.__mazeStudioTest = {
       }
 
       // Clean up temporary test geometries
-      for (const g of [maze.baseGeo, maze.markerGeo, maze.wallGeo, maze.ballGeo, stylus.stylusGeo, stylus.tetherGeo]) {
+      for (const g of [maze.baseGeo, maze.markerGeo, maze.wallGeo, maze.ballGeo, stylus.stylusGeo, stylus.tetherGeo, chain?.chainGeo, ...posStylus]) {
         if (g) g.dispose();
       }
 
-      const pass = mazeCheck.ok && baseCheck.ok && wallOk && markerOk && ballOk && stylusCheck.ok && tipFits && solvable && arrowAligned;
+      const pass = mazeCheck.ok && baseCheck.ok && wallOk && markerOk && ballOk && chainOk && stylusCheck.ok && tipFits && solvable && arrowAligned;
       return {
         name,
         pass,
@@ -1739,6 +1938,11 @@ window.__mazeStudioTest = {
         ballOk,
         ballMetrics: maze.ballMetrics,
         ballCheck,
+        chainOk,
+        chainMetrics: chain ? chain.metrics : null,
+        onePassFootprint: chain ? chain.onePassFootprint : null,
+        chainCheck,
+        onePassCheck,
         arrowAligned,
         arrowEntranceDeltaMm,
         arrowExitDeltaMm,
@@ -1827,6 +2031,39 @@ window.__mazeStudioTest = {
       state.viewMode = 'layers';
       state.showSolution = false;
       applyMaterialPalette();
+    } else if (shotMode === 'chain_rect') {
+      applySnapshotToState(PRESETS['chained-travel']);
+      state.showStylus = true;
+      state.viewMode = 'layers';
+      state.showSolution = false;
+      applyMaterialPalette();
+    } else if (shotMode === 'chain_top') {
+      applySnapshotToState(PRESETS['chained-travel']);
+      state.showStylus = true;
+      state.viewMode = 'top';
+      state.showSolution = false;
+      applyMaterialPalette();
+    } else if (shotMode === 'chain_polar') {
+      applySnapshotToState({
+        seed: 'orbit-chain',
+        palette: 'obsidian',
+        cfg: {
+          ...createDefaultConfig(),
+          shape: 'polar',
+          goalMode: 'center_star',
+          widthMm: 125,
+          depthMm: 125,
+          complexity: 7,
+          stylusChain: true,
+          chainLengthMm: 240,
+          chainClearanceMm: 0.35,
+          stylusEyelet: false
+        }
+      });
+      state.showStylus = true;
+      state.viewMode = 'layers';
+      state.showSolution = false;
+      applyMaterialPalette();
     } else if (shotMode === 'mobile_closed') {
       applySnapshotToState(PRESETS['classic-star']);
       state.mobileOpenDrawer = null;
@@ -1859,6 +2096,10 @@ window.__mazeStudioTest = {
       const ballSnap = sanitizeSnapshot(PRESETS['captive-ball']);
       const ballDecoded = decodeShareParamToSnapshot(encodeSnapshotToShareParam(ballSnap));
       const ballShareRoundTripOk = snapshotsAreEqual(ballSnap, ballDecoded);
+
+      const chainSnap = sanitizeSnapshot(PRESETS['chained-travel']);
+      const chainDecoded = decodeShareParamToSnapshot(encodeSnapshotToShareParam(chainSnap));
+      const chainShareRoundTripOk = snapshotsAreEqual(chainSnap, chainDecoded);
 
       // Verify mobile bottom-sheet drawer open/switch/close toggling
       const pLeft = document.getElementById('panelLeft');
@@ -1919,16 +2160,52 @@ window.__mazeStudioTest = {
         }
       }
 
+      let chainZipOk = false;
+      let chainZipFileCount = 0;
+      if (window.JSZip) {
+        const cMaze = buildMazePrintModel({ ...chainSnap.cfg, seed: chainSnap.seed });
+        const cStylus = buildStylusModel(cMaze.stats.channelWidthMm, { ...chainSnap.cfg, stylusEyelet: false });
+        const cChain = buildChainModel(cMaze, cStylus, chainSnap.cfg);
+        const cPosStylus = clonePositionedStylus(cStylus, cChain.stylusLayout);
+        const cZip = new window.JSZip();
+        const cSlug = 'chain_test';
+        const cTipLabel = cStylus.metrics.tipDiameterMm.toFixed(1).replace('.', 'p');
+        cZip.file(`${cSlug}_one_pass_maze_chain_stylus.stl`, exportGeometriesToBinarySTL([cMaze.baseGeo, cMaze.markerGeo, cMaze.wallGeo, cMaze.ballGeo, cChain.chainGeo, ...cPosStylus]));
+        cZip.file(`${cSlug}_maze_only.stl`, exportGeometriesToBinarySTL([cMaze.baseGeo, cMaze.markerGeo, cMaze.wallGeo, cMaze.ballGeo]));
+        cZip.file(`${cSlug}_tracing_stylus_${cTipLabel}mm.stl`, exportGeometriesToBinarySTL([cStylus.stylusGeo, cStylus.tetherGeo]));
+        if (cMaze.baseGeo) cZip.file(`${cSlug}_part1_base_floor.stl`, exportGeometriesToBinarySTL([cMaze.baseGeo]));
+        if (cMaze.markerGeo) cZip.file(`${cSlug}_part2_goal_markers.stl`, exportGeometriesToBinarySTL([cMaze.markerGeo]));
+        if (cMaze.wallGeo) cZip.file(`${cSlug}_part3_maze_walls.stl`, exportGeometriesToBinarySTL([cMaze.wallGeo]));
+        cZip.file(`${cSlug}_part5_tether_chain.stl`, exportGeometriesToBinarySTL([cChain.chainGeo]));
+        cZip.file(`${cSlug}_part6_connected_stylus.stl`, exportGeometriesToBinarySTL(cPosStylus));
+        const cManifest = buildPrintManifest(chainSnap.cfg, cMaze.stats, cStylus.metrics, chainSnap.seed, cMaze.ballMetrics, cChain);
+        cZip.file('PRINT_MANIFEST.txt', cManifest);
+        const cNames = Object.keys(cZip.files);
+        chainZipFileCount = cNames.length;
+        chainZipOk =
+          chainZipFileCount === 9 &&
+          cNames.some((n) => n.endsWith('part5_tether_chain.stl')) &&
+          cNames.some((n) => n.endsWith('part6_connected_stylus.stl')) &&
+          cNames.some((n) => n.endsWith('one_pass_maze_chain_stylus.stl')) &&
+          cManifest.includes('TETHER CHAIN');
+        for (const g of [cMaze.baseGeo, cMaze.markerGeo, cMaze.wallGeo, cMaze.ballGeo, cStylus.stylusGeo, cStylus.tetherGeo, cChain.chainGeo, ...cPosStylus]) {
+          if (g) g.dispose();
+        }
+      }
+
       const report = {
-        allPassed: geometrySuite.allPassed && shareRoundTripOk && ballShareRoundTripOk && zipOk && ballZipOk && mobileDrawersOk,
+        allPassed: geometrySuite.allPassed && shareRoundTripOk && ballShareRoundTripOk && chainShareRoundTripOk && zipOk && ballZipOk && chainZipOk && mobileDrawersOk,
         shareRoundTripOk,
         ballShareRoundTripOk,
+        chainShareRoundTripOk,
         mobileDrawersOk,
         zipOk,
         zipFileCount,
         zipBytes,
         ballZipOk,
         ballZipFileCount,
+        chainZipOk,
+        chainZipFileCount,
         geometrySuite
       };
       const pre = document.createElement('pre');

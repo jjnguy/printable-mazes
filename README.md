@@ -12,6 +12,7 @@ Once GitHub Pages finishes deploying, the generator is hosted at:
 - **Full Physical Customization:** Adjust maze dimensions (width/depth/diameter 50–210 mm), complexity/rings, wall height, wall thickness, extra outer rim strength, base floor thickness, rounded or crisp square wall corners, optional hanging/tether eyelets, and flanking Start/Finish badges outside corridors.
 - **Matching Auto-Fitted Tracing Stylus STL Generator:** Generate a tracing stylus in two support-free print modes (Flat-Print Pencil Wand with optional 4 mm string tether eyelet, or Upright Turned Lathe Stylus) with live corridor clearance metrics.
 - **Print-in-Place Captive Rolling Ball:** Optional toggleable ball with configurable release Z-gap, support-free 45° upper retaining lip, orbit goal tracks, auto-fitted stylus slot, and separate `part4_captive_ball.stl` export for AMS/MMU multi-color prints.
+- **Print-in-Place Tether Chain:** A thin 6.0 mm wide, support-free Hopf-linked chain connecting the maze and stylus in one pass, with configurable length and link clearance gap, one-pass footprint indicator, and multi-part ZIP exports.
 - **Preview-Only 3D Solution Path Ribbon:** Visualize the solution path of the maze.
 - **5 Filament Palettes, Layer Color-Swap Preview:** Choose from 5 color palettes and preview color swaps.
 - **100-Step Persisted Undo/Redo:** Easily undo or redo up to 100 steps.
