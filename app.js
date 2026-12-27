@@ -8,10 +8,10 @@ import {
   buildMazePrintModel,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=4';
-import { buildStylusModel } from './stylusGenerator.js?v=4';
-import { buildChainModel } from './chainGenerator.js?v=4';
-import { initIntroModal } from './introModal.js?v=4';
+} from './mazeGenerators.js?v=5';
+import { buildStylusModel } from './stylusGenerator.js?v=5';
+import { buildChainModel } from './chainGenerator.js?v=5';
+import { initIntroModal } from './introModal.js?v=5';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -1884,6 +1884,19 @@ window.__mazeStudioTest = {
         chain.metrics.minInterLinkGapMm >= cfg.chainClearanceMm - 0.05 &&
         chain.metrics.minMazeClearanceMm >= 2.0
       );
+      const starGoalReachable =
+        cfg.goalMode !== 'center_star' ||
+        Boolean(
+          maze.graph.chamberCenter &&
+          maze.graph.solutionWaypointsMm.length > 0 &&
+          Math.hypot(
+            maze.graph.solutionWaypointsMm[maze.graph.solutionWaypointsMm.length - 1].x - maze.graph.chamberCenter.x,
+            maze.graph.solutionWaypointsMm[maze.graph.solutionWaypointsMm.length - 1].y - maze.graph.chamberCenter.y
+          ) < 0.2 &&
+          !maze.graph.starCourtyardRect &&
+          !maze.graph.centerPost &&
+          !maze.graph.hubExcludedFromBall
+        );
 
       // Verify entrance (and optional exit) 3D arrow mesh X-center aligns dead-center with the open doorway
       let arrowAligned = true;
@@ -1927,7 +1940,7 @@ window.__mazeStudioTest = {
         if (g) g.dispose();
       }
 
-      const pass = mazeCheck.ok && baseCheck.ok && wallOk && markerOk && ballOk && chainOk && stylusCheck.ok && tipFits && solvable && arrowAligned;
+      const pass = mazeCheck.ok && baseCheck.ok && wallOk && markerOk && ballOk && chainOk && starGoalReachable && stylusCheck.ok && tipFits && solvable && arrowAligned;
       return {
         name,
         pass,
@@ -1936,6 +1949,7 @@ window.__mazeStudioTest = {
         tipDiameterMm: stylus.metrics.tipDiameterMm,
         tipFits,
         ballOk,
+        starGoalReachable,
         ballMetrics: maze.ballMetrics,
         ballCheck,
         chainOk,
@@ -2011,6 +2025,11 @@ window.__mazeStudioTest = {
       applySnapshotToState(PRESETS['captive-ball']);
       state.viewMode = 'layers';
       state.showSolution = false;
+      applyMaterialPalette();
+    } else if (shotMode === 'ball_rect_top') {
+      applySnapshotToState(PRESETS['captive-ball']);
+      state.viewMode = 'top';
+      state.showSolution = true;
       applyMaterialPalette();
     } else if (shotMode === 'ball_polar') {
       applySnapshotToState({

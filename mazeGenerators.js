@@ -4,7 +4,7 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=4';
+import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=5';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -751,19 +751,6 @@ export function buildMazePrintModel(cfg = {}) {
       const seg = graph.wallSegments[i];
       wallPolys.push(makeThickSegmentPoly(seg.x0, seg.y0, seg.x1, seg.y1, seg.thickness, roundJoins, 8));
     }
-    if (graph.centerPost) {
-      const cp = graph.centerPost;
-      wallPolys.push(
-        makeRoundedRectPoly(
-          cp.cx - cp.width * 0.5,
-          cp.cy - cp.depth * 0.5,
-          cp.cx + cp.width * 0.5,
-          cp.cy + cp.depth * 0.5,
-          Math.min(cp.width, cp.depth) * 0.35,
-          6
-        )
-      );
-    }
 
     const interiorWalls = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
     const combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWalls);
@@ -773,21 +760,6 @@ export function buildMazePrintModel(cfg = {}) {
       : clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
 
     playableAreaPaths = toClipperPaths([innerPoly]);
-    if (captiveBall && graph.starCourtyardRect) {
-      const sr = graph.starCourtyardRect;
-      playableAreaPaths = clipperExecutePaths(
-        CL.ClipType.ctDifference,
-        playableAreaPaths,
-        toClipperPaths([makeRectPoly(sr.x0, sr.y0, sr.x1, sr.y1)])
-      );
-    }
-    if (captiveBall && graph.hubExcludedFromBall) {
-      playableAreaPaths = clipperExecutePaths(
-        CL.ClipType.ctDifference,
-        playableAreaPaths,
-        toClipperPaths([makeCirclePoly(0, 0, graph.hubRadiusMm + T * 0.5, 64)])
-      );
-    }
 
     // Centered external Entrance threshold porch tab & directional block arrow aligned dead-center with the entrance opening
     const entDoorW = graph.entranceDoorway.w;
@@ -886,14 +858,6 @@ export function buildMazePrintModel(cfg = {}) {
       : clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
 
     playableAreaPaths = toClipperPaths([innerPoly]);
-    if (captiveBall && graph.starCourtyardRect) {
-      const sr = graph.starCourtyardRect;
-      playableAreaPaths = clipperExecutePaths(
-        CL.ClipType.ctDifference,
-        playableAreaPaths,
-        toClipperPaths([makeRectPoly(sr.x0, sr.y0, sr.x1, sr.y1)])
-      );
-    }
     if (captiveBall && graph.hubExcludedFromBall) {
       playableAreaPaths = clipperExecutePaths(
         CL.ClipType.ctDifference,
@@ -936,17 +900,9 @@ export function buildMazePrintModel(cfg = {}) {
   }
 
   // Central Star Sanctuary marker (clipped strictly clear of chamber walls!)
-  let postTopStarPaths = [];
-  if (captiveBall && graph.centerPost) {
-    // Compact 2x2 captive chambers: raised star emblem on top of the central retaining post
-    const rPostStar = Math.max(1.2, Math.min(graph.centerPost.width, graph.centerPost.depth) * 0.45);
-    postTopStarPaths = toClipperPaths([
-      makeStarPoly(graph.centerPost.cx, graph.centerPost.cy, rPostStar, rPostStar * 0.44, 5, Math.PI * 0.5)
-    ]);
-  } else if (graph.goalMode === 'center_star' && graph.chamberCenter) {
+  if (graph.goalMode === 'center_star' && graph.chamberCenter) {
     const sCham = Math.min(graph.chamberWidthMm, graph.chamberDepthMm);
-    const starRatio = captiveBall && graph.starCourtyardRect ? 0.42 : 0.36;
-    const rStarOuter = Math.max(1.8, sCham * starRatio);
+    const rStarOuter = Math.max(1.8, sCham * 0.36);
     const rStarInner = rStarOuter * 0.43;
     const starPoly = makeStarPoly(graph.chamberCenter.x, graph.chamberCenter.y, rStarOuter, rStarInner, 5, Math.PI * 0.5);
     let starPaths = toClipperPaths([starPoly]);
@@ -1008,14 +964,9 @@ export function buildMazePrintModel(cfg = {}) {
   const markerTree = markerPaths.length ? clipperExecuteTree(CL.ClipType.ctUnion, markerPaths) : null;
 
   const baseGeo = extrudePolyTreeToGeometry(baseTree, 0, baseH);
-  let markerGeo = markerTree
+  const markerGeo = markerTree
     ? extrudePolyTreeToGeometry(markerTree, Math.max(0.02, baseH - sink), baseH + markerRaise)
     : null;
-  if (postTopStarPaths.length) {
-    const postStarTree = clipperExecuteTree(CL.ClipType.ctUnion, postTopStarPaths);
-    const postStarGeo = extrudePolyTreeToGeometry(postStarTree, baseH + wallH - 0.05, baseH + wallH + 0.55);
-    markerGeo = concatNonIndexedGeometries([markerGeo, postStarGeo]);
-  }
 
   let wallGeo = null;
   let ballGeo = null;
