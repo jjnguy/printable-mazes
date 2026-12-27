@@ -26,6 +26,7 @@ try {
         if (Test-Path $filePath -PathType Leaf) {
             $ext = [System.IO.Path]::GetExtension($filePath).ToLower()
             $res.ContentType = if ($mimeMap.ContainsKey($ext)) { $mimeMap[$ext] } else { "application/octet-stream" }
+            $res.Headers.Add("Cache-Control", "no-store, must-revalidate")
             $bytes = [System.IO.File]::ReadAllBytes($filePath)
             $res.ContentLength64 = $bytes.Length
             $res.OutputStream.Write($bytes, 0, $bytes.Length)

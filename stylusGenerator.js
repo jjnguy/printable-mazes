@@ -14,13 +14,15 @@ const clamp = (val, lo, hi) => Math.min(hi, Math.max(lo, val));
 export function computeStylusMetrics(channelWidthMm, cfg = {}) {
   const safeChannel = Math.max(1.6, Number(channelWidthMm) || 5.0);
   const tipRatio = clamp(Number(cfg.stylusTipRatio) || 62, 40, 82) / 100;
-  const maxSafeTip = Math.max(1.0, safeChannel - 0.55);
+  // Cap maximum ball tip at 9.0 mm so wide toddler-maze corridors never create a bulb fatter than the finger grip
+  const maxSafeTip = Math.min(9.0, Math.max(1.0, safeChannel - 0.55));
   const tipDiameterMm = Number(Math.min(maxSafeTip, Math.max(1.1, safeChannel * tipRatio)).toFixed(2));
   const clearancePerSideMm = Number(Math.max(0.2, (safeChannel - tipDiameterMm) * 0.5).toFixed(2));
   const wallH = Math.max(1.5, Number(cfg.wallHeightMm) || 4.0);
-  const pinLengthMm = Number((wallH + 3.5).toFixed(2));
+  const pinLengthMm = Number(Math.max(wallH + 3.5, tipDiameterMm * 0.5 + 3.0).toFixed(2));
+  const minGrip = Math.min(14.5, Math.max(6.0, tipDiameterMm + 1.4));
   const gripDiameterMm = Number(
-    clamp(Number(cfg.stylusGripMm) || 9.5, Math.max(6.0, tipDiameterMm + 2.0), 15.0).toFixed(2)
+    clamp(Number(cfg.stylusGripMm) || 9.5, minGrip, 15.0).toFixed(2)
   );
   const lengthMm = Number(
     clamp(Number(cfg.stylusLengthMm) || 95, Math.max(55, pinLengthMm + 35), 145).toFixed(1)
@@ -210,10 +212,13 @@ function buildFlatWand(metrics, cfg) {
 
   let tetherGeo = null;
   if (cfg.stylusEyelet !== false) {
-    const eyeletHeight = Math.min(3.2, R_grip * 0.9);
-    // Center at -L/2 - 3.2 so inner hole (-5.2..-1.2 from pommel) clears solid pommel
-    // while outer ring (-7.8..+1.4) bonds firmly into the pommel end
-    tetherGeo = buildFlatTetherEyelet(0, -L * 0.5 - 3.2, 4.6, 2.0, eyeletHeight, 32);
+    const eyeletHeight = Math.min(3.2, R_grip * 0.88);
+    const outerR = Math.max(5.2, Math.min(6.2, R_grip * 1.05));
+    const holeR = 2.05;
+    // Offset back so the 4.1mm hole sits clearly behind the pommel (-1.65mm solid neck)
+    // while the outer ring overlaps >= 1.45mm into the solid pommel for strength
+    const cz = -L * 0.5 - (holeR + 1.65);
+    tetherGeo = buildFlatTetherEyelet(0, cz, outerR, holeR, eyeletHeight, 32);
   }
 
   return { stylusGeo, tetherGeo, metrics };

@@ -8,9 +8,9 @@ import {
   buildMazePrintModel,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=1';
-import { buildStylusModel } from './stylusGenerator.js?v=1';
-import { initIntroModal } from './introModal.js?v=1';
+} from './mazeGenerators.js?v=2';
+import { buildStylusModel } from './stylusGenerator.js?v=2';
+import { initIntroModal } from './introModal.js?v=2';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -345,6 +345,15 @@ function extractSnapshot() {
   };
 }
 
+function detectMatchingPreset(snap) {
+  if (!snap) return null;
+  for (const [key, preset] of Object.entries(PRESETS)) {
+    const cleanPreset = sanitizeSnapshot(preset);
+    if (cleanPreset && snapshotsAreEqual(snap, cleanPreset)) return key;
+  }
+  return null;
+}
+
 function applySnapshotToState(snap) {
   const clean = sanitizeSnapshot(snap);
   if (!clean) return;
@@ -352,6 +361,7 @@ function applySnapshotToState(snap) {
   state.palette = clean.palette;
   state.cfg = { ...clean.cfg };
   state.squareLock = state.cfg.shape === 'rect' && Math.abs(state.cfg.widthMm - state.cfg.depthMm) < 0.5;
+  state.activePreset = detectMatchingPreset(clean);
 }
 
 function snapshotsAreEqual(a, b) {
@@ -493,7 +503,6 @@ function stepHistory(delta) {
   historyState.suppressRecord = true;
   try {
     applySnapshotToState(historyState.entries[targetIdx]);
-    state.activePreset = null;
     persistHistoryState();
     persistActiveState();
     applyMaterialPalette();
@@ -543,12 +552,13 @@ function hydrateStateFromUrlAndStorage() {
     const sharedSnap = decodeShareParamToSnapshot(shareParam);
     if (sharedSnap) {
       applySnapshotToState(sharedSnap);
-      state.activePreset = null;
       loadedFromShareUrl = true;
     } else {
       invalidShareUrl = true;
     }
   }
+
+  state.activePreset = detectMatchingPreset(extractSnapshot());
 
   if (historyState.entries.length === 0) {
     historyState.entries = [extractSnapshot()];
@@ -747,15 +757,24 @@ function frameCameraForView() {
   box.getSize(size);
   box.getCenter(center);
 
-  const fovRad = (camera.fov * Math.PI) / 180;
-  const span = Math.max(size.x / Math.max(0.7, camera.aspect), size.z, size.y * 1.4, 70);
-  const dist = (span * 0.68) / Math.tan(fovRad * 0.5);
+  const aspect = Math.max(0.35, camera.aspect || 1);
+  const vHalfRad = THREE.MathUtils.degToRad(camera.fov * 0.5);
+  const hHalfRad = Math.atan(Math.tan(vHalfRad) * aspect);
 
-  orbit.target.set(center.x, Math.max(0, center.y * 0.35), center.z);
+  // Account for narrow portrait phone aspect ratios and top/bottom mobile floating overlays
+  const isPortraitMobile = aspect < 0.85;
+  const mobilePad = isPortraitMobile ? 1.18 : 1.0;
+  const fitHoriz = (size.x * 0.62 * mobilePad) / Math.tan(hHalfRad);
+  const fitVert = (Math.max(size.z, size.y * 1.35) * 0.72 * mobilePad) / Math.tan(vHalfRad);
+  const dist = Math.max(85, fitHoriz, fitVert);
+
+  // Shift target slightly toward +Z on portrait phones so the maze sits higher above bottom toolbars/drawers
+  const targetZ = isPortraitMobile ? center.z + size.z * 0.12 : center.z;
+  orbit.target.set(center.x, Math.max(0, center.y * 0.35), targetZ);
   if (state.viewMode === 'top') {
-    camera.position.set(center.x, dist * 1.28, center.z + 0.01);
+    camera.position.set(center.x, dist * 1.14, targetZ + 0.01);
   } else {
-    camera.position.set(center.x - dist * 0.14, dist * 0.88, center.z + dist * 0.78);
+    camera.position.set(center.x - dist * 0.12, dist * 0.82, targetZ + dist * 0.74);
   }
   orbit.update();
 }
@@ -765,9 +784,13 @@ function frameCameraForView() {
  * ============================================================================ */
 
 function clearGroupMeshes(group, disposeGeo = true) {
+  const disposed = new Set();
   while (group.children.length > 0) {
     const child = group.children.pop();
-    if (disposeGeo && child.geometry) child.geometry.dispose();
+    if (disposeGeo && child.geometry && !disposed.has(child.geometry)) {
+      disposed.add(child.geometry);
+      child.geometry.dispose();
+    }
   }
 }
 
@@ -885,9 +908,21 @@ function setVal(id, text) {
 function updateStatsUI() {
   if (!state.lastMaze || !state.lastStylus) return;
   const ms = state.lastMaze.stats;
+  const gr = state.lastMaze.graph;
   const sm = state.lastStylus.metrics;
 
   setVal('gridBadge', ms.colsOrRings);
+  if (gr && state.cfg.shape === 'polar') {
+    setVal(
+      'val-complexity',
+      gr.rings < state.cfg.complexity ? `${state.cfg.complexity} → ${gr.rings} fit` : `${gr.rings} rings`
+    );
+  } else if (gr) {
+    setVal(
+      'val-complexity',
+      gr.cols < state.cfg.complexity ? `${state.cfg.complexity} → ${gr.cols} fit` : `${gr.cols} cells`
+    );
+  }
   setVal('statFootprint', `${ms.widthMm.toFixed(0)} × ${ms.depthMm.toFixed(0)} mm`);
   setVal('statHeight', `${ms.totalHeightMm.toFixed(1)} mm`);
   setVal('statChannelStylus', `${ms.channelWidthMm.toFixed(2)} mm / ${sm.tipDiameterMm.toFixed(2)} mm`);
@@ -976,9 +1011,12 @@ function syncUIFromState() {
   const ws = document.getElementById('workspaceEl');
   if (ws) {
     ws.classList.toggle('right-collapsed', state.rightCollapsedDesktop);
-    ws.classList.toggle('drawer-left-open', state.mobileOpenDrawer === 'left');
-    ws.classList.toggle('drawer-right-open', state.mobileOpenDrawer === 'right');
   }
+  document.getElementById('panelLeft')?.classList.toggle('mobile-open', state.mobileOpenDrawer === 'left');
+  document.getElementById('panelRight')?.classList.toggle('mobile-open', state.mobileOpenDrawer === 'right');
+  document.getElementById('btnMobileLeft')?.classList.toggle('active', state.mobileOpenDrawer === 'left');
+  document.getElementById('btnMobileRight')?.classList.toggle('active', state.mobileOpenDrawer === 'right');
+
   const toggleBtn = document.getElementById('btnToggleRightDesktop');
   if (toggleBtn) toggleBtn.textContent = state.rightCollapsedDesktop ? '◂ Customize' : '⚙️ Customize ▸';
 }
@@ -1152,6 +1190,11 @@ function bindEvents() {
   document.getElementById('btnShare').addEventListener('click', copyShareLinkToClipboard);
 
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.mobileOpenDrawer) {
+      state.mobileOpenDrawer = null;
+      syncUIFromState();
+      return;
+    }
     const mod = e.ctrlKey || e.metaKey;
     if (!mod || e.altKey) return;
     const key = e.key.toLowerCase();
@@ -1405,20 +1448,27 @@ function bindEvents() {
     rebuildNow(false);
   });
 
-  // Reset defaults
+  // Reset right-panel customization defaults (preserve left-panel maze type, size & complexity!)
   document.getElementById('btnResetAll').addEventListener('click', () => {
     flushPendingHistoryBeforeDiscreteChange();
-    const keepShape = state.cfg.shape;
-    const keepGoal = state.cfg.goalMode;
-    state.cfg = createDefaultConfig();
-    state.cfg.shape = keepShape;
-    state.cfg.goalMode = keepGoal;
-    if (keepShape === 'polar') state.cfg.complexity = 8;
-    state.squareLock = true;
-    state.activePreset = null;
+    const def = createDefaultConfig();
+    state.cfg.wallHeightMm = def.wallHeightMm;
+    state.cfg.wallThicknessMm = def.wallThicknessMm;
+    state.cfg.outerWallExtraMm = def.outerWallExtraMm;
+    state.cfg.baseHeightMm = def.baseHeightMm;
+    state.cfg.wallJoin = def.wallJoin;
+    state.cfg.hangingLoop = def.hangingLoop;
+    state.cfg.entrancePos = def.entrancePos;
+    state.cfg.markerRaiseMm = def.markerRaiseMm;
+    state.cfg.stylusMode = def.stylusMode;
+    state.cfg.stylusTipRatio = def.stylusTipRatio;
+    state.cfg.stylusLengthMm = def.stylusLengthMm;
+    state.cfg.stylusGripMm = def.stylusGripMm;
+    state.cfg.stylusEyelet = def.stylusEyelet;
+    state.activePreset = detectMatchingPreset(extractSnapshot());
     syncUIFromState();
     pushHistorySnapshotNow();
-    rebuildNow(true);
+    rebuildNow(false);
     showToast('Reset walls, goal details & stylus settings to defaults');
   });
 
@@ -1459,6 +1509,14 @@ window.__mazeStudioTest = {
       {
         name: 'polar_exit_prim_loop_upright',
         cfg: { ...createDefaultConfig(), seed: 'test-6', shape: 'polar', goalMode: 'outer_exit', algorithm: 'prim', hangingLoop: 'top_center', complexity: 7, widthMm: 120, depthMm: 120, stylusMode: 'upright_wand' }
+      },
+      {
+        name: 'polar_extreme_small_thick_walls',
+        cfg: { ...createDefaultConfig(), seed: 'test-7', shape: 'polar', goalMode: 'outer_exit', algorithm: 'backtracker', hangingLoop: 'top_center', complexity: 18, widthMm: 50, depthMm: 50, wallThicknessMm: 4.0, outerWallExtraMm: 2.4, stylusMode: 'flat_wand' }
+      },
+      {
+        name: 'rect_extreme_wide_corridors_short_wall',
+        cfg: { ...createDefaultConfig(), seed: 'test-8', shape: 'rect', goalMode: 'center_star', algorithm: 'kruskal', complexity: 5, widthMm: 210, depthMm: 210, wallHeightMm: 1.5, stylusTipRatio: 80, stylusLengthMm: 60, stylusMode: 'flat_wand' }
       }
     ];
 
@@ -1483,14 +1541,52 @@ window.__mazeStudioTest = {
       const tipFits = stylus.metrics.tipDiameterMm < maze.stats.channelWidthMm - 0.5;
       const solvable = maze.stats.solutionSteps >= 5;
 
+      const wallOk = isManifold(wallCheck) && wallCheck.bbox.minZ >= maze.stats.baseTopMm - 0.1;
+      const markerOk = markerCheck.skipped || (isManifold(markerCheck) && markerCheck.bbox.minZ >= maze.stats.baseTopMm - 0.1);
+
+      // Verify entrance (and optional exit) 3D arrow mesh X-center aligns dead-center with the open doorway
+      let arrowAligned = true;
+      let arrowEntranceDeltaMm = 0;
+      let arrowExitDeltaMm = 0;
+      if (maze.markerGeo) {
+        const pos = maze.markerGeo.attributes.position;
+        let sMinX = Infinity, sMaxX = -Infinity;
+        let nMinX = Infinity, nMaxX = -Infinity;
+        const southCutoffZ = maze.graph.shape === 'polar' ? maze.graph.outerRadiusMm - 0.2 : maze.graph.depthMm * 0.5 - 0.2;
+        const northCutoffZ = -southCutoffZ;
+        for (let vi = 0; vi < pos.count; vi++) {
+          const vx = pos.getX(vi);
+          const vz = pos.getZ(vi); // z = -y_2d => south (y < -D/2) has vz > +D/2
+          if (vz > southCutoffZ) {
+            if (vx < sMinX) sMinX = vx;
+            if (vx > sMaxX) sMaxX = vx;
+          } else if (vz < northCutoffZ) {
+            if (vx < nMinX) nMinX = vx;
+            if (vx > nMaxX) nMaxX = vx;
+          }
+        }
+        if (Number.isFinite(sMinX)) {
+          arrowEntranceDeltaMm = Number(Math.abs((sMinX + sMaxX) * 0.5 - maze.graph.entranceDoorway.cx).toFixed(3));
+          if (arrowEntranceDeltaMm > 0.15) arrowAligned = false;
+        } else {
+          arrowAligned = false;
+        }
+        if (maze.graph.exitDoorway) {
+          if (Number.isFinite(nMinX)) {
+            arrowExitDeltaMm = Number(Math.abs((nMinX + nMaxX) * 0.5 - maze.graph.exitDoorway.cx).toFixed(3));
+            if (arrowExitDeltaMm > 0.15) arrowAligned = false;
+          } else {
+            arrowAligned = false;
+          }
+        }
+      }
+
       // Clean up temporary test geometries
       for (const g of [maze.baseGeo, maze.markerGeo, maze.wallGeo, stylus.stylusGeo, stylus.tetherGeo]) {
         if (g) g.dispose();
       }
 
-      const wallOk = isManifold(wallCheck) && wallCheck.bbox.minZ >= maze.stats.baseTopMm - 0.1;
-      const markerOk = markerCheck.skipped || (isManifold(markerCheck) && markerCheck.bbox.minZ >= maze.stats.baseTopMm - 0.1);
-      const pass = mazeCheck.ok && baseCheck.ok && wallOk && markerOk && stylusCheck.ok && tipFits && solvable;
+      const pass = mazeCheck.ok && baseCheck.ok && wallOk && markerOk && stylusCheck.ok && tipFits && solvable && arrowAligned;
       return {
         name,
         pass,
@@ -1498,6 +1594,9 @@ window.__mazeStudioTest = {
         channelWidthMm: Number(maze.stats.channelWidthMm.toFixed(2)),
         tipDiameterMm: stylus.metrics.tipDiameterMm,
         tipFits,
+        arrowAligned,
+        arrowEntranceDeltaMm,
+        arrowExitDeltaMm,
         mazeCheck,
         baseCheck,
         wallCheck,
@@ -1546,9 +1645,32 @@ window.__mazeStudioTest = {
 
     if (shotMode === 'polar') {
       applySnapshotToState(PRESETS['circular-star']);
-      state.activePreset = 'circular-star';
       state.viewMode = 'layers';
       state.showSolution = true;
+      applyMaterialPalette();
+    } else if (shotMode === 'exit') {
+      applySnapshotToState(PRESETS['travel-tether']);
+      state.viewMode = 'layers';
+      state.showSolution = true;
+      applyMaterialPalette();
+    } else if (shotMode === 'rect') {
+      applySnapshotToState(PRESETS['classic-star']);
+      state.viewMode = 'layers';
+      state.showSolution = true;
+      applyMaterialPalette();
+    } else if (shotMode === 'mobile_closed') {
+      applySnapshotToState(PRESETS['classic-star']);
+      state.mobileOpenDrawer = null;
+      state.showSolution = true;
+      state.viewMode = 'layers';
+      applyMaterialPalette();
+    } else if (shotMode === 'mobile_left') {
+      applySnapshotToState(PRESETS['classic-star']);
+      state.mobileOpenDrawer = 'left';
+      applyMaterialPalette();
+    } else if (shotMode === 'mobile_right') {
+      applySnapshotToState(PRESETS['classic-star']);
+      state.mobileOpenDrawer = 'right';
       applyMaterialPalette();
     }
 
@@ -1564,6 +1686,19 @@ window.__mazeStudioTest = {
       const snap = extractSnapshot();
       const decoded = decodeShareParamToSnapshot(encodeSnapshotToShareParam(snap));
       const shareRoundTripOk = snapshotsAreEqual(snap, decoded);
+
+      // Verify mobile bottom-sheet drawer open/switch/close toggling
+      const pLeft = document.getElementById('panelLeft');
+      const pRight = document.getElementById('panelRight');
+      const bLeft = document.getElementById('btnMobileLeft');
+      const bRight = document.getElementById('btnMobileRight');
+      bLeft.click();
+      const leftOpened = pLeft.classList.contains('mobile-open') && bLeft.classList.contains('active') && !pRight.classList.contains('mobile-open');
+      bRight.click();
+      const rightSwitched = pRight.classList.contains('mobile-open') && bRight.classList.contains('active') && !pLeft.classList.contains('mobile-open');
+      document.querySelector('[data-close-sheet]').click();
+      const closedClean = !pLeft.classList.contains('mobile-open') && !pRight.classList.contains('mobile-open');
+      const mobileDrawersOk = leftOpened && rightSwitched && closedClean;
 
       let zipOk = false;
       let zipBytes = 0;
@@ -1587,8 +1722,9 @@ window.__mazeStudioTest = {
       }
 
       const report = {
-        allPassed: geometrySuite.allPassed && shareRoundTripOk && zipOk,
+        allPassed: geometrySuite.allPassed && shareRoundTripOk && zipOk && mobileDrawersOk,
         shareRoundTripOk,
+        mobileDrawersOk,
         zipOk,
         zipFileCount,
         zipBytes,

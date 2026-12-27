@@ -36,7 +36,7 @@ export const INTRO_EXAMPLES = [
     }
   },
   {
-    id: 'polar-labyrinth',
+    id: 'circular-star',
     title: 'Circular Labyrinth Ring',
     preview: '◎ 🌀',
     meta: '135 mm round · 8 rings · Multi-Color',
@@ -70,7 +70,7 @@ export const INTRO_EXAMPLES = [
     }
   },
   {
-    id: 'travel-exit',
+    id: 'travel-tether',
     title: 'Pocket Travel Exit Maze',
     preview: '🚪 🔑',
     meta: '85×85 mm · 10×10 · Tether Eyelet',
@@ -78,7 +78,7 @@ export const INTRO_EXAMPLES = [
     viewMode: 'studio',
     snapshot: {
       seed: 'trip-7',
-      palette: 'sage',
+      palette: 'ivory',
       cfg: {
         shape: 'rect',
         goalMode: 'outer_exit',

@@ -4,7 +4,7 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=1';
+import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=2';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 
@@ -337,20 +337,44 @@ function makeStarPoly(cx, cy, rOuter, rInner, points = 5, startAngle = Math.PI *
   return pts;
 }
 
-function makeArrowPoly(cx, cy, size, angleRad) {
-  // Equilateral-ish arrow pointing along angleRad
-  const tip = { x: cx + size * Math.cos(angleRad), y: cy + size * Math.sin(angleRad) };
-  const backL = {
-    x: cx + size * 0.78 * Math.cos(angleRad + 2.38),
-    y: cy + size * 0.78 * Math.sin(angleRad + 2.38)
-  };
-  const backR = {
-    x: cx + size * 0.78 * Math.cos(angleRad - 2.38),
-    y: cy + size * 0.78 * Math.sin(angleRad - 2.38)
-  };
-  const poly = [tip, backL, backR];
+function makeBlockArrowPoly(cx, cy, length, headW, shaftW, angleRad) {
+  const ux = Math.cos(angleRad);
+  const uy = Math.sin(angleRad);
+  const nx = -uy;
+  const ny = ux;
+  const pt = (along, side) => ({
+    x: cx + along * ux + side * nx,
+    y: cy + along * uy + side * ny
+  });
+  const halfL = length * 0.5;
+  const neckAlong = -length * 0.04;
+  const hw = headW * 0.5;
+  const sw = shaftW * 0.5;
+  const poly = [
+    pt(halfL, 0),
+    pt(neckAlong, hw),
+    pt(neckAlong, sw),
+    pt(-halfL, sw),
+    pt(-halfL, -sw),
+    pt(neckAlong, -sw),
+    pt(neckAlong, -hw)
+  ];
   if (signedArea2D(poly) < 0) poly.reverse();
   return poly;
+}
+
+function makeRotatedRoundedTabPoly(rInner, rOuter, width, angleRad, cornerRadius) {
+  const depth = rOuter - rInner;
+  const rMid = (rInner + rOuter) * 0.5;
+  const local = makeRoundedRectPoly(-depth * 0.5, -width * 0.5, depth * 0.5, width * 0.5, cornerRadius, 6);
+  const cos = Math.cos(angleRad);
+  const sin = Math.sin(angleRad);
+  const cx = rMid * cos;
+  const cy = rMid * sin;
+  return local.map((p) => ({
+    x: cx + p.x * cos - p.y * sin,
+    y: cy + p.x * sin + p.y * cos
+  }));
 }
 
 /* ============================================================================
@@ -449,16 +473,18 @@ function computeHangingLoopSpec(graph, hangingLoop) {
       cx = -W * 0.5 + Math.max(11, outerR + 3.5);
       cy = D * 0.5 + 3.1;
     } else if (hangingLoop === 'top_center') {
-      // Avoid blocking north center exit doorway in outer_exit mode
-      if (graph.goalMode === 'outer_exit' && graph.entrancePos !== 'corners') {
-        cx = -Math.max(14, graph.channelW_x * 1.9);
+      // Keep clear of centered north exit porch tab in outer_exit mode
+      if (graph.exitDoorway && graph.entrancePos !== 'corners') {
+        const halfTab = Math.max(2.9, Math.min(5.25, (graph.exitDoorway.w + 2.8) * 0.5));
+        cx = Math.max(-W * 0.5 + outerR + 1.5, graph.exitDoorway.cx - (halfTab + outerR + 3.2));
       } else {
         cx = 0;
       }
       cy = D * 0.5 + 3.1;
     } else if (hangingLoop === 'bottom_left') {
       if (graph.entrancePos === 'corners') {
-        cx = -W * 0.5 + Math.max(18, graph.channelW_x * 2.2);
+        const halfTab = Math.max(2.9, Math.min(5.25, (graph.entranceDoorway.w + 2.8) * 0.5));
+        cx = Math.min(W * 0.5 - outerR - 1.5, graph.entranceDoorway.cx + halfTab + outerR + 3.2);
       } else {
         cx = -W * 0.5 + Math.max(11, outerR + 3.5);
       }
@@ -470,13 +496,18 @@ function computeHangingLoopSpec(graph, hangingLoop) {
     return { cx, cy, outerR, holeR };
   }
 
-  // Polar hanging loop
+  // Polar hanging loop (offset by exact arc distance when outer_exit has a north exit tab)
   const R = graph.outerRadiusMm + 3.1;
   let angle = Math.PI * 0.5;
   if (hangingLoop === 'top_left') {
     angle = Math.PI * 0.75;
   } else if (hangingLoop === 'top_center') {
-    angle = graph.goalMode === 'outer_exit' ? (Math.PI * 0.62) : (Math.PI * 0.5);
+    if (graph.exitDoorway) {
+      const minArcSep = 12.5;
+      angle = graph.exitDoorway.theta + minArcSep / Math.max(20, graph.outerRadiusMm);
+    } else {
+      angle = Math.PI * 0.5;
+    }
   } else if (hangingLoop === 'bottom_left') {
     angle = Math.PI * 1.25;
   } else {
@@ -570,24 +601,40 @@ export function buildMazePrintModel(cfg = {}) {
     const combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWalls);
     wallPaths = clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
 
-    // Flush external flanking Start arrow ear tab (outside doorway channel!)
-    const entTabR = Math.min(3.3, Math.max(2.4, graph.channelW_x * 0.42));
-    const entMinX = -W * 0.5 + entTabR + 1.0;
-    const entMaxX = W * 0.5 - entTabR - 1.0;
-    const entSideOffset = graph.entrancePos === 'corners' ? (graph.entranceDoorway.w * 0.5 + entTabR + 1.1) : -(graph.entranceDoorway.w * 0.5 + entTabR + 1.1);
-    const entTabCx = Math.max(entMinX, Math.min(entMaxX, graph.entranceDoorway.cx + entSideOffset));
-    const entTabCy = -D * 0.5 - entTabR * 0.70;
-    earTabPolys.push(makeCirclePoly(entTabCx, entTabCy, entTabR, 28));
-    rawMarkerPolys.push(makeArrowPoly(entTabCx, -D * 0.5 - entTabR * 0.80, entTabR * 0.52, Math.PI * 0.5));
+    // Centered external Entrance threshold porch tab & directional block arrow aligned dead-center with the entrance opening
+    const entDoorW = graph.entranceDoorway.w;
+    const entCx = graph.entranceDoorway.cx;
+    const entTabW = Math.max(5.8, Math.min(10.5, entDoorW + Math.min(T_out * 1.6, 2.8)));
+    const entTabDepth = Math.max(5.4, Math.min(6.8, entTabW * 0.72));
+    const entTabX0 = Math.max(-W * 0.5, entCx - entTabW * 0.5);
+    const entTabX1 = Math.min(W * 0.5, entCx + entTabW * 0.5);
+    earTabPolys.push(
+      makeRoundedRectPoly(entTabX0, -D * 0.5 - entTabDepth, entTabX1, -D * 0.5 + T_out + 0.6, Math.min(2.6, entTabW * 0.35), 6)
+    );
+    const entArrowLen = Math.min(entTabDepth - 1.5, 4.3);
+    const entArrowHeadW = Math.max(2.5, Math.min(entTabW - 1.8, entDoorW * 0.80, 4.4));
+    const entArrowShaftW = Math.max(1.15, entArrowHeadW * 0.44);
+    rawMarkerPolys.push(
+      makeBlockArrowPoly(entCx, -D * 0.5 - entTabDepth * 0.52, entArrowLen, entArrowHeadW, entArrowShaftW, Math.PI * 0.5)
+    );
 
-    // Optional Finish star ear tab flanking north exit doorway in outer_exit mode
+    // Centered external Exit threshold porch tab & outward directional arrow aligned dead-center with the exit opening
     if (graph.exitDoorway) {
-      const extTabR = entTabR;
-      const extSideOffset = graph.entrancePos === 'corners' ? -(graph.exitDoorway.w * 0.5 + extTabR + 1.1) : (graph.exitDoorway.w * 0.5 + extTabR + 1.1);
-      const extTabCx = Math.max(entMinX, Math.min(entMaxX, graph.exitDoorway.cx + extSideOffset));
-      const extTabCy = D * 0.5 + extTabR * 0.70;
-      earTabPolys.push(makeCirclePoly(extTabCx, extTabCy, extTabR, 28));
-      rawMarkerPolys.push(makeStarPoly(extTabCx, D * 0.5 + extTabR * 0.80, extTabR * 0.54, extTabR * 0.24, 5, Math.PI * 0.5));
+      const extDoorW = graph.exitDoorway.w;
+      const extCx = graph.exitDoorway.cx;
+      const extTabW = Math.max(5.8, Math.min(10.5, extDoorW + Math.min(T_out * 1.6, 2.8)));
+      const extTabDepth = Math.max(5.4, Math.min(6.8, extTabW * 0.72));
+      const extTabX0 = Math.max(-W * 0.5, extCx - extTabW * 0.5);
+      const extTabX1 = Math.min(W * 0.5, extCx + extTabW * 0.5);
+      earTabPolys.push(
+        makeRoundedRectPoly(extTabX0, D * 0.5 - T_out - 0.6, extTabX1, D * 0.5 + extTabDepth, Math.min(2.6, extTabW * 0.35), 6)
+      );
+      const extArrowLen = Math.min(extTabDepth - 1.5, 4.3);
+      const extArrowHeadW = Math.max(2.5, Math.min(extTabW - 1.8, extDoorW * 0.80, 4.4));
+      const extArrowShaftW = Math.max(1.15, extArrowHeadW * 0.44);
+      rawMarkerPolys.push(
+        makeBlockArrowPoly(extCx, D * 0.5 + extTabDepth * 0.52, extArrowLen, extArrowHeadW, extArrowShaftW, Math.PI * 0.5)
+      );
     }
   } else {
     // Polar / Circular maze
@@ -647,24 +694,31 @@ export function buildMazePrintModel(cfg = {}) {
     const combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWalls);
     wallPaths = clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
 
-    // Flush flanking Start tab next to polar entrance doorway
-    const tabR = Math.min(3.3, Math.max(2.4, graph.channelW_r * 0.42));
-    const entAng = graph.entranceDoorway.theta - graph.entranceDoorway.angularWidth * 0.5 - (tabR + 1.2) / R_out;
-    const entTabCx = (R_out + tabR * 0.70) * Math.cos(entAng);
-    const entTabCy = (R_out + tabR * 0.70) * Math.sin(entAng);
-    const entMarkCx = (R_out + tabR * 0.80) * Math.cos(entAng);
-    const entMarkCy = (R_out + tabR * 0.80) * Math.sin(entAng);
-    earTabPolys.push(makeCirclePoly(entTabCx, entTabCy, tabR, 28));
-    rawMarkerPolys.push(makeArrowPoly(entMarkCx, entMarkCy, tabR * 0.52, entAng + Math.PI));
+    // Centered external Entrance porch tab & radially inward block arrow aligned dead-center with the polar entrance opening
+    const entDoorW = graph.entranceDoorway.widthMm;
+    const entAng = graph.entranceDoorway.theta;
+    const pTabW = Math.max(5.8, Math.min(10.5, entDoorW + Math.min(T_out * 1.6, 2.8)));
+    const pTabDepth = Math.max(5.4, Math.min(6.8, pTabW * 0.72));
+    earTabPolys.push(
+      makeRotatedRoundedTabPoly(R_in - 0.6, R_out + pTabDepth, pTabW, entAng, Math.min(2.6, pTabW * 0.35))
+    );
+    const pArrowLen = Math.min(pTabDepth - 1.5, 4.3);
+    const pArrowHeadW = Math.max(2.5, Math.min(pTabW - 1.8, entDoorW * 0.80, 4.4));
+    const pArrowShaftW = Math.max(1.15, pArrowHeadW * 0.44);
+    const entMarkR = R_out + pTabDepth * 0.52;
+    rawMarkerPolys.push(
+      makeBlockArrowPoly(entMarkR * Math.cos(entAng), entMarkR * Math.sin(entAng), pArrowLen, pArrowHeadW, pArrowShaftW, entAng + Math.PI)
+    );
 
     if (graph.exitDoorway) {
-      const extAng = graph.exitDoorway.theta + graph.exitDoorway.angularWidth * 0.5 + (tabR + 1.2) / R_out;
-      const extTabCx = (R_out + tabR * 0.70) * Math.cos(extAng);
-      const extTabCy = (R_out + tabR * 0.70) * Math.sin(extAng);
-      const extMarkCx = (R_out + tabR * 0.80) * Math.cos(extAng);
-      const extMarkCy = (R_out + tabR * 0.80) * Math.sin(extAng);
-      earTabPolys.push(makeCirclePoly(extTabCx, extTabCy, tabR, 28));
-      rawMarkerPolys.push(makeStarPoly(extMarkCx, extMarkCy, tabR * 0.54, tabR * 0.24, 5, Math.PI * 0.5));
+      const extAng = graph.exitDoorway.theta;
+      earTabPolys.push(
+        makeRotatedRoundedTabPoly(R_in - 0.6, R_out + pTabDepth, pTabW, extAng, Math.min(2.6, pTabW * 0.35))
+      );
+      const extMarkR = R_out + pTabDepth * 0.52;
+      rawMarkerPolys.push(
+        makeBlockArrowPoly(extMarkR * Math.cos(extAng), extMarkR * Math.sin(extAng), pArrowLen, pArrowHeadW, pArrowShaftW, extAng)
+      );
     }
   }
 

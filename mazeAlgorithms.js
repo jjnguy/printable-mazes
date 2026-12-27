@@ -297,14 +297,14 @@ export function generateRectMazeGraph(params = {}) {
   const W = Math.max(40, Number(params.widthMm) || 120);
   const D = Math.max(40, Number(params.depthMm) || 120);
 
-  const W_in = W - 2 * T_out;
-  const D_in = D - 2 * T_out;
-  const maxCols = Math.max(5, Math.floor((W_in + T) / (T + 1.6)));
-  const maxRows = Math.max(5, Math.floor((D_in + T) / (T + 1.6)));
+  const W_in = Math.max(12, W - 2 * T_out);
+  const D_in = Math.max(12, D - 2 * T_out);
+  const maxCols = Math.max(3, Math.floor((W_in + T) / (T + 1.6)));
+  const maxRows = Math.max(3, Math.floor((D_in + T) / (T + 1.6)));
 
-  const cols = clamp(Math.round(Number(params.cols) || 14), 5, maxCols);
+  const cols = clamp(Math.round(Number(params.cols) || 14), Math.min(5, maxCols), maxCols);
   const rawRows = params.rows ? Math.round(Number(params.rows)) : Math.round(cols * (D_in / W_in));
-  const rows = clamp(rawRows, 5, maxRows);
+  const rows = clamp(rawRows, Math.min(5, maxRows), maxRows);
 
   const channelW_x = (W_in - (cols - 1) * T) / cols;
   const channelW_y = (D_in - (rows - 1) * T) / rows;
@@ -330,8 +330,8 @@ export function generateRectMazeGraph(params = {}) {
   let c0 = -1, c1 = -1, r0 = -1, r1 = -1;
 
   if (goalMode === 'center_star') {
-    const spanC = (cols % 2 === 1 && cols >= 7) ? 3 : 2;
-    const spanR = (rows % 2 === 1 && rows >= 7) ? 3 : 2;
+    const spanC = (cols % 2 === 1 && cols >= 7) ? 3 : (cols >= 5 ? 2 : 1);
+    const spanR = (rows % 2 === 1 && rows >= 7) ? 3 : (rows >= 5 ? 2 : 1);
     c0 = Math.floor((cols - spanC) / 2);
     c1 = c0 + spanC - 1;
     r0 = Math.floor((rows - spanR) / 2);
@@ -448,13 +448,13 @@ export function generateRectMazeGraph(params = {}) {
     }
   }
 
-  // Entrance & optional exit doorway cutouts
+  // Entrance & optional exit doorway cutouts (penetrate only 0.08mm past outer wall inner face so dense row walls are never nicked)
   const entCenter = cellCenter(entranceC, entranceR);
   const entranceDoorway = {
     x: xLeft + entranceC * pitchX,
-    y: -D / 2 - 2,
+    y: -D / 2 - 1.2,
     w: channelW_x,
-    h: T_out + 4,
+    h: T_out + 1.28,
     cx: entCenter.x,
     cy: -D / 2,
     side: 'south'
@@ -465,9 +465,9 @@ export function generateRectMazeGraph(params = {}) {
     const extCenter = cellCenter(exitC, exitR);
     exitDoorway = {
       x: xLeft + exitC * pitchX,
-      y: D / 2 - T_out - 2,
+      y: D / 2 - T_out - 0.08,
       w: channelW_x,
-      h: T_out + 4,
+      h: T_out + 1.28,
       cx: extCenter.x,
       cy: D / 2,
       side: 'north'
@@ -537,15 +537,15 @@ export function generatePolarMazeGraph(params = {}) {
   const R_outer = Math.max(25, (Number(params.diameterMm) || 120) * 0.5);
   const T = Math.max(0.4, Number(params.wallThicknessMm) || 1.6);
   const T_out = T + Math.max(0, Number(params.outerWallExtraMm) || 0);
-  const R_in = R_outer - T_out;
+  const R_in = Math.max(10, R_outer - T_out);
 
   const R_hub = goalMode === 'center_star'
-    ? Math.max(5.5, R_in * 0.19)
-    : Math.max(3.8, R_in * 0.13);
+    ? Math.max(4.5, Math.min(R_in * 0.28, Math.max(5.5, R_in * 0.19)))
+    : Math.max(3.4, Math.min(R_in * 0.22, Math.max(3.8, R_in * 0.13)));
 
-  const maxRings = Math.max(3, Math.floor((R_in - R_hub) / (T + 1.6)));
-  const rings = clamp(Math.round(Number(params.rings) || 8), 3, maxRings);
-  const channelW_r = (R_in - R_hub - rings * T) / rings;
+  const maxRings = Math.max(2, Math.floor((R_in - R_hub) / (T + 1.6)));
+  const rings = clamp(Math.round(Number(params.rings) || 8), Math.min(3, maxRings), maxRings);
+  const channelW_r = Math.max(1.2, (R_in - R_hub - rings * T) / rings);
 
   const rIn = (r) => R_hub + T + r * (channelW_r + T);
   const rOut = (r) => rIn(r) + channelW_r;
@@ -735,8 +735,8 @@ export function generatePolarMazeGraph(params = {}) {
     theta: thetaEntrance,
     angularWidth: doorwayAngWidth,
     widthMm: doorwayArcMm,
-    rInner: R_in - 1.5,
-    rOuter: R_outer + 2.5,
+    rInner: R_in - 0.08,
+    rOuter: R_outer + 1.8,
     cx: R_outer * Math.cos(thetaEntrance),
     cy: R_outer * Math.sin(thetaEntrance)
   };
@@ -748,8 +748,8 @@ export function generatePolarMazeGraph(params = {}) {
       theta: thetaExit,
       angularWidth: doorwayAngWidth,
       widthMm: doorwayArcMm,
-      rInner: R_in - 1.5,
-      rOuter: R_outer + 2.5,
+      rInner: R_in - 0.08,
+      rOuter: R_outer + 1.8,
       cx: R_outer * Math.cos(thetaExit),
       cy: R_outer * Math.sin(thetaExit)
     };
@@ -764,46 +764,71 @@ export function generatePolarMazeGraph(params = {}) {
     }
   }
 
-  // Solve shortest path via BFS and sample smooth curved waypoints
+  const pushPolarArcSamples = (pts, radius, aStart, aEnd) => {
+    let diff = aEnd - aStart;
+    while (diff > Math.PI) diff -= 2 * Math.PI;
+    while (diff < -Math.PI) diff += 2 * Math.PI;
+    if (Math.abs(diff) < 1e-4) return;
+    const steps = Math.max(1, Math.ceil(Math.abs(diff) / (Math.PI / 32)));
+    for (let k = 1; k <= steps; k++) {
+      const a = aStart + (diff * k) / steps;
+      pts.push({ x: radius * Math.cos(a), y: radius * Math.sin(a) });
+    }
+  };
+
+  // Solve shortest path via BFS and sample orthogonal radial + curved arc waypoints (never clips wall corners)
   const bfsPath = solveBfs(nodeCount, fullAdj, openSet, entranceId, goalId);
   const solutionWaypointsMm = [];
   if (bfsPath.length > 0) {
     solutionWaypointsMm.push({
-      x: (R_outer + 1.5) * Math.cos(thetaEntrance),
-      y: (R_outer + 1.5) * Math.sin(thetaEntrance)
+      x: (R_outer + 2.2) * Math.cos(thetaEntrance),
+      y: (R_outer + 2.2) * Math.sin(thetaEntrance)
     });
 
     for (let i = 0; i < bfsPath.length; i++) {
       const cur = nodeMeta[bfsPath[i]];
-      if (cur.isHub) {
-        solutionWaypointsMm.push({ x: 0, y: 0 });
+      if (i === 0) {
+        if (cur.isHub) {
+          solutionWaypointsMm.push({ x: 0, y: 0 });
+        } else {
+          const a = sectorMidAngle(cur.r, cur.s);
+          const rad = rMid(cur.r);
+          solutionWaypointsMm.push({ x: rad * Math.cos(a), y: rad * Math.sin(a) });
+        }
         continue;
       }
-      const curAng = sectorMidAngle(cur.r, cur.s);
-      const curRad = rMid(cur.r);
-      if (i > 0) {
-        const prev = nodeMeta[bfsPath[i - 1]];
-        if (!prev.isHub && prev.r === cur.r) {
-          // Sample short arc between prev.s and cur.s along the same ring midline
-          let a0 = sectorMidAngle(prev.r, prev.s);
-          let a1 = curAng;
-          let diff = a1 - a0;
-          if (diff > Math.PI) diff -= 2 * Math.PI;
-          if (diff < -Math.PI) diff += 2 * Math.PI;
-          const steps = Math.max(2, Math.ceil(Math.abs(diff) / (Math.PI / 30)));
-          for (let k = 1; k < steps; k++) {
-            const a = a0 + (diff * k) / steps;
-            solutionWaypointsMm.push({ x: curRad * Math.cos(a), y: curRad * Math.sin(a) });
-          }
+
+      const prev = nodeMeta[bfsPath[i - 1]];
+      if (cur.isHub && !prev.isHub) {
+        solutionWaypointsMm.push({ x: 0, y: 0 });
+      } else if (prev.isHub && !cur.isHub) {
+        const curAng = sectorMidAngle(cur.r, cur.s);
+        const curRad = rMid(cur.r);
+        solutionWaypointsMm.push({ x: curRad * Math.cos(curAng), y: curRad * Math.sin(curAng) });
+      } else if (!prev.isHub && !cur.isHub) {
+        const prevAng = sectorMidAngle(prev.r, prev.s);
+        const prevRad = rMid(prev.r);
+        const curAng = sectorMidAngle(cur.r, cur.s);
+        const curRad = rMid(cur.r);
+
+        if (prev.r === cur.r) {
+          pushPolarArcSamples(solutionWaypointsMm, curRad, prevAng, curAng);
+        } else if (prev.r > cur.r) {
+          // Moving inward: step radially along outer child angle straight through doorway, then curve along inner ring
+          solutionWaypointsMm.push({ x: curRad * Math.cos(prevAng), y: curRad * Math.sin(prevAng) });
+          pushPolarArcSamples(solutionWaypointsMm, curRad, prevAng, curAng);
+        } else {
+          // Moving outward: curve along inner ring to outer child angle first, then step radially outward through doorway
+          pushPolarArcSamples(solutionWaypointsMm, prevRad, prevAng, curAng);
+          solutionWaypointsMm.push({ x: curRad * Math.cos(curAng), y: curRad * Math.sin(curAng) });
         }
       }
-      solutionWaypointsMm.push({ x: curRad * Math.cos(curAng), y: curRad * Math.sin(curAng) });
     }
 
     if (goalMode === 'outer_exit' && exitDoorway) {
       solutionWaypointsMm.push({
-        x: (R_outer + 1.5) * Math.cos(exitDoorway.theta),
-        y: (R_outer + 1.5) * Math.sin(exitDoorway.theta)
+        x: (R_outer + 2.2) * Math.cos(exitDoorway.theta),
+        y: (R_outer + 2.2) * Math.sin(exitDoorway.theta)
       });
     }
   }
