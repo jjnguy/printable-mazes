@@ -10,15 +10,15 @@ import {
   auditMazeConnectivity,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=16';
+} from './mazeGenerators.js?v=17';
 import {
   encodeMazeToCompactParam,
   decodeCompactMazeParam,
   buildCanonicalQrUrl
-} from './qrCode.js?v=16';
-import { buildStylusModel } from './stylusGenerator.js?v=16';
-import { buildChainModel } from './chainGenerator.js?v=16';
-import { initIntroModal } from './introModal.js?v=16';
+} from './qrCode.js?v=17';
+import { buildStylusModel } from './stylusGenerator.js?v=17';
+import { buildChainModel } from './chainGenerator.js?v=17';
+import { initIntroModal } from './introModal.js?v=17';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -1854,7 +1854,7 @@ window.__mazeStudioTest = {
         ballCheck.bbox.minZ >= maze.stats.baseTopMm + 0.14 &&
         maze.ballMetrics.ballDiameterMm < maze.stats.channelWidthMm - 0.65 &&
         maze.ballMetrics.retentionOverlapMm >= 1.1 &&
-        maze.ballMetrics.lipTopRimMm >= 1.0 &&
+        maze.ballMetrics.lipTopRimMm >= 0.75 &&
         maze.ballMetrics.slotWidthMm >= 2.0 &&
         maze.ballMetrics.minBallHeightMm > maze.ballMetrics.maxSlotWidthMm + 1.0 &&
         (!effTwoSided || (maze.ballMetrics.portalHoleDiameterMm >= maze.ballMetrics.ballDiameterMm + 0.72))

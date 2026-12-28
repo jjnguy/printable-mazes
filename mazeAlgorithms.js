@@ -859,8 +859,8 @@ export function generateRectMazeGraph(params = {}) {
   const captiveBall = Boolean(params.captiveBall || twoSided);
   const portalCount = clamp(Math.round(Number(params.portalCount) || 1), 1, 6);
 
-  const T = 1.6;
-  const T_out = 2.2;
+  const T = Number(params.wallThicknessMm) || 1.2;
+  const T_out = Number((T + (Number(params.outerWallExtraMm) || 0.4)).toFixed(3));
   const S = Math.round(clamp(Number(params.sizeMm ?? params.widthMm) || 120, 50, 210));
   const W = S;
   const D = S;

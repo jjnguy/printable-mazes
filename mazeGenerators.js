@@ -4,26 +4,26 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph } from './mazeAlgorithms.js?v=16';
-import { buildCanonicalQrUrl, generateQrMatrix } from './qrCode.js?v=16';
+import { generateRectMazeGraph } from './mazeAlgorithms.js?v=17';
+import { buildCanonicalQrUrl, generateQrMatrix } from './qrCode.js?v=17';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export const MAZE_STATIC_SPECS = {
-  wallHeightMm: 4.0,
-  wallThicknessMm: 1.6,
-  outerWallExtraMm: 0.6,
-  baseHeightMm: 2.0,
-  markerRaiseMm: 1.2,
+  wallHeightMm: 3.0,
+  wallThicknessMm: 1.2,
+  outerWallExtraMm: 0.4,
+  baseHeightMm: 1.4,
+  markerRaiseMm: 0.8,
   wallJoin: 'round',
   ballClearanceMm: 0.22,
-  qrBottomDebossDepthMm: 0.60,
-  qrBottomInlayHeightMm: 0.26,
+  qrBottomDebossDepthMm: 0.48,
+  qrBottomInlayHeightMm: 0.20,
   qrSideExtraWestMm: 1.00,
   qrSideEtchDepthMm: 0.55,
   qrSideInlayThicknessMm: 0.20,
-  startDivotDepthMm: 0.60
+  startDivotDepthMm: 0.50
 };
 
 /* ============================================================================
@@ -53,26 +53,26 @@ export function computeCaptiveBallMetrics(minChannelMm, maxChannelMm, wallHeight
   const portalHoleDiameterMm = portalHoleWidthMm;
 
   // Constant-width centerline top slot (never balloons at L-corners, T-junctions, or 4-way crossings)
-  const targetSlot = Math.min(Wmin * 0.48, minBallHeightMm * 0.60, 4.6);
+  const targetSlot = Math.min(Wmin * 0.48, minBallHeightMm * 0.58, 5.0);
   const slotWidthMm = Number(clampNum(targetSlot, 2.0, Math.max(2.0, minBallHeightMm - 1.15)).toFixed(2));
   const maxSlotWidthMm = slotWidthMm;
 
   // 45-deg stepped expansion from narrow centerline slot to full corridor (covers diagonal corner span)
-  const K = 7;
+  const K = 8;
   const straightOverhangMm = Number(Math.max(0.65, (Wmax - slotWidthMm) * 0.5).toFixed(2));
   const diagOverhangMm = Number(Math.max(straightOverhangMm, Wmax * Math.SQRT1_2 - slotWidthMm * 0.5).toFixed(2));
   const step = diagOverhangMm / K;
 
-  const lipClearanceMm = Math.max(0.35, zGap * 1.5);
+  const lipClearanceMm = Math.max(0.30, zGap * 1.35);
   const yCenterOffset = zGap + 0.82 * R;
   const lipTopZOffsetMm = Number(
     (yCenterOffset + Math.SQRT2 * (R + lipClearanceMm) - slotWidthMm * 0.5 + step).toFixed(2)
   );
   const lipStartOffsetMm = Number(Math.max(0.45, lipTopZOffsetMm - diagOverhangMm).toFixed(2));
-  // Thicker 1.10 mm top retaining rim (5-6 layers @ 0.2 mm) resists flexing open during play
-  const lipTopRimMm = 1.10;
+  // 0.80 mm top retaining rim (4 layers @ 0.2 mm) backed by the 45-deg wedge resists flexing while saving material
+  const lipTopRimMm = 0.80;
   const minWallHeightMm = Number((lipTopZOffsetMm + lipTopRimMm).toFixed(2));
-  const effectiveWallHeightMm = Number(Math.max(Number(wallHeightMm) || 4.0, minWallHeightMm).toFixed(2));
+  const effectiveWallHeightMm = Number(Math.max(Number(wallHeightMm) || 3.0, minWallHeightMm).toFixed(2));
 
   return {
     ballDiameterMm,
@@ -841,6 +841,8 @@ export function buildMazePrintModel(cfg = {}) {
     cols: cfg.complexity,
     rows: null,
     sizeMm,
+    wallThicknessMm: T,
+    outerWallExtraMm: MAZE_STATIC_SPECS.outerWallExtraMm,
     entrancePos: cfg.entrancePos,
     seed: cfg.seed,
     captiveBall,
@@ -1134,11 +1136,11 @@ export function buildMazePrintModel(cfg = {}) {
     }
 
     // Slim raised chevron arrow perched dead-center on the South rim of the Start Arrow Bay (Side A top)
-    const rimArrowLen = Math.min(T_out - 0.35, 1.85);
-    const rimArrowHeadW = Math.min(bayHalfW * 1.1, 3.8);
+    const rimArrowLen = Math.min(T_out - 0.25, 1.55);
+    const rimArrowHeadW = Math.min(bayHalfW * 1.1, 3.6);
     const rimArrowShaftW = rimArrowHeadW * 0.42;
     rawMarkerPolys.push(
-      makeBlockArrowPoly(entCx, bayOuterYMin + T_out * 0.52, rimArrowLen, rimArrowHeadW, rimArrowShaftW, Math.PI * 0.5)
+      makeBlockArrowPoly(entCx, bayOuterYMin + T_out * 0.50, rimArrowLen, rimArrowHeadW, rimArrowShaftW, Math.PI * 0.5)
     );
   }
 

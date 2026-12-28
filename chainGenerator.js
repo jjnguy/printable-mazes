@@ -696,13 +696,13 @@ export function buildChainModel(mazeModel, stylusModel, cfg = {}) {
     const x1 = track.xEnd + (baseMetrics.halfL - 0.05);
     const x0 = x1 - 2.60;
     const yLow = track.yBot - 0.35;
-    const yHigh = -D * 0.5 + 1.5;
+    const yHigh = -D * 0.5 + 1.25;
     appendBoxLocal(pos, x0, x1, 0, yStrutTop, -yHigh, -yLow, toWorldMaze);
   } else {
     const yLow = track.yEnd - (baseMetrics.halfL - 0.05);
     const yHigh = yLow + 2.60;
     const x0 = track.xWest - 0.35;
-    const x1 = xMazeMin + 1.5;
+    const x1 = xMazeMin + 1.25;
     appendBoxLocal(pos, x0, x1, 0, yStrutTop, -yHigh, -yLow, toWorldMaze);
   }
 
