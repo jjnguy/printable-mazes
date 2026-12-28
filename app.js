@@ -9,10 +9,10 @@ import {
   auditMazeConnectivity,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=9';
-import { buildStylusModel } from './stylusGenerator.js?v=9';
-import { buildChainModel } from './chainGenerator.js?v=9';
-import { initIntroModal } from './introModal.js?v=9';
+} from './mazeGenerators.js?v=10';
+import { buildStylusModel } from './stylusGenerator.js?v=10';
+import { buildChainModel } from './chainGenerator.js?v=10';
+import { initIntroModal } from './introModal.js?v=10';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -1173,7 +1173,7 @@ function updateStatsUI() {
   if (bm && bm.portalHoleDiameterMm) {
     setVal(
       'twoSidedHint',
-      `${ms.portalCount} transfer hole${ms.portalCount === 1 ? '' : 's'} (Ø ${bm.portalHoleDiameterMm.toFixed(2)} mm) · ${ms.solutionFlips} mandatory flip${ms.solutionFlips === 1 ? '' : 's'} · Total H: ${ms.totalHeightMm.toFixed(1)} mm.`
+      `${ms.portalCount} square transfer chute${ms.portalCount === 1 ? '' : 's'} (${bm.portalHoleDiameterMm.toFixed(1)}×${bm.portalHoleDiameterMm.toFixed(1)} mm) · ${ms.solutionFlips} mandatory flip${ms.solutionFlips === 1 ? '' : 's'} · Total H: ${ms.totalHeightMm.toFixed(1)} mm.`
     );
   } else {
     setVal(
@@ -1383,10 +1383,10 @@ function buildPrintManifest(cfg, mazeStats, stylusMetrics, seed, ballMetrics = n
         `Effective Wall H:   ${mazeStats.effectiveWallHeightMm.toFixed(2)} mm`,
         ...(cfg.twoSided && ballMetrics.portalHoleDiameterMm
           ? [
-              `Transfer Holes:     ${mazeStats.portalCount} hole(s), Ø ${ballMetrics.portalHoleDiameterMm.toFixed(2)} mm`,
+              `Transfer Chutes:    ${mazeStats.portalCount} wall-aligned square chute(s), ${ballMetrics.portalHoleDiameterMm.toFixed(2)}×${ballMetrics.portalHoleDiameterMm.toFixed(2)} mm`,
               `Mandatory Flips:    ${mazeStats.solutionFlips}`,
               `Mid Divider Plate:  ${mazeStats.midPlateBotMm.toFixed(2)} mm -> ${mazeStats.midPlateTopMm.toFixed(2)} mm`,
-              'Bridging Note:      Side B sits flat on Y=0 with self-supporting receding 45-deg lips & Star Window; use good part cooling (100% fan) for Side B bridges.'
+              'Bridging Note:      Enable 100% bridge fan & "Detect bridging perimeters" in PrusaSlicer/OrcaSlicer/Bambu Studio; square wall-aligned chutes eliminate mid-air circular bowstringing.'
             ]
           : []),
         'Break-free tip: Gently nudge the ball free with the matching stylus; use part4_captive_ball.stl for AMS/MMU multi-color prints.',
@@ -2090,7 +2090,7 @@ window.__mazeStudioTest = {
             maze.ballMetrics.lipTopRimMm >= 1.0 &&
             maze.ballMetrics.slotWidthMm >= 2.0 &&
             maze.ballMetrics.minBallHeightMm > maze.ballMetrics.maxSlotWidthMm + 1.0 &&
-            (!effTwoSided || (maze.ballMetrics.portalHoleDiameterMm >= maze.ballMetrics.ballDiameterMm + 0.60))
+            (!effTwoSided || (maze.ballMetrics.portalHoleDiameterMm >= maze.ballMetrics.ballDiameterMm + 0.72))
           ));
       const chainOk = !cfg.stylusChain || Boolean(
         chain &&

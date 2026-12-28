@@ -4,7 +4,7 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=9';
+import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=10';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -22,17 +22,18 @@ export function computeCaptiveBallMetrics(minChannelMm, maxChannelMm, wallHeight
   const Wmin = Math.max(3.4, Number(minChannelMm) || 6.0);
   const Wmax = Math.max(Wmin, Number(maxChannelMm) || Wmin);
   const zGap = clampNum(Number(cfg.ballClearanceMm) || 0.22, 0.16, 0.40);
-  // Slightly larger ball (tighter radial clearance) while still rolling freely print-in-place
-  const radClear = twoSided ? Math.max(0.42, zGap * 1.85) : Math.max(0.35, zGap * 1.65);
+  // Slightly larger ball (tighter radial clearance) while leaving generous room in 2-sided square chutes
+  const radClear = twoSided ? Math.max(0.45, zGap * 2.0) : Math.max(0.35, zGap * 1.65);
   const ballDiameterMm = Number(
     clampNum(Wmin - 2 * radClear, 2.6, Math.min(twoSided ? 10.6 : 11.6, Wmin - 2 * radClear)).toFixed(2)
   );
   const R = ballDiameterMm * 0.5;
   // Pole-to-flat-base height when the print-in-place ball tumbles sideways (0.82R + 0.988R)
   const minBallHeightMm = Number((1.808 * R).toFixed(2));
-  const portalHoleDiameterMm = twoSided
-    ? Number(Math.min(Wmin - 0.16, ballDiameterMm + 0.68).toFixed(2))
+  const portalHoleWidthMm = twoSided
+    ? Number((Wmin - 0.08).toFixed(2))
     : null;
+  const portalHoleDiameterMm = portalHoleWidthMm;
 
   // Constant-width centerline top slot (never balloons at L-corners, T-junctions, or 4-way crossings)
   const targetSlot = Math.min(Wmin * 0.48, minBallHeightMm * 0.60, 4.6);
@@ -60,6 +61,7 @@ export function computeCaptiveBallMetrics(minChannelMm, maxChannelMm, wallHeight
     ballDiameterMm,
     ballRadiusMm: R,
     minBallHeightMm,
+    portalHoleWidthMm,
     portalHoleDiameterMm,
     zGapMm: zGap,
     radialClearanceMm: Number(((Wmin - ballDiameterMm) * 0.5).toFixed(2)),
@@ -1162,8 +1164,13 @@ export function buildMazePrintModel(cfg = {}) {
     const step = ballMetrics.lipOverhangMm / K;
     const zOverlap = 0.03;
 
+    // Wall-aligned square transfer chutes eliminate mid-air curved-perimeter bowstringing on FDM bridges
+    const halfHoleX = Math.max(1.5, (graph.channelW_x - 0.08) * 0.5);
+    const halfHoleY = Math.max(1.5, (graph.channelW_y - 0.08) * 0.5);
     const portalHolePaths = toClipperPaths(
-      (graph.portalCells || []).map((p) => makeCirclePoly(p.x, p.y, ballMetrics.portalHoleDiameterMm * 0.5, 36))
+      (graph.portalCells || []).map((p) =>
+        makeRectPoly(p.x - halfHoleX, p.y - halfHoleY, p.x + halfHoleX, p.y + halfHoleY)
+      )
     );
     const middlePlatePaths = portalHolePaths.length
       ? clipperExecutePaths(CL.ClipType.ctDifference, basePaths, portalHolePaths)
@@ -1567,8 +1574,12 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
     const escapeAreaB = totalPathsAreaMm2(clipperOffsetPaths(slotB, -escapeRadius, CL.JoinType.jtRound));
     const ballTrappedEverywhereOk = escapeAreaA < 0.01 && escapeAreaB < 0.01;
 
+    const halfHoleX = Math.max(1.5, (graph.channelW_x - 0.08) * 0.5);
+    const halfHoleY = Math.max(1.5, (graph.channelW_y - 0.08) * 0.5);
     const portalHolePaths = toClipperPaths(
-      portals.map((p) => makeCirclePoly(p.x, p.y, bm.portalHoleDiameterMm * 0.5, 32))
+      portals.map((p) =>
+        makeRectPoly(p.x - halfHoleX, p.y - halfHoleY, p.x + halfHoleX, p.y + halfHoleY)
+      )
     );
     const outsideA = totalPathsAreaMm2(clipperExecutePaths(CL.ClipType.ctDifference, portalHolePaths, corrA));
     const outsideB = totalPathsAreaMm2(clipperExecutePaths(CL.ClipType.ctDifference, portalHolePaths, corrB));
@@ -1576,7 +1587,7 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
       portals.length >= 1 &&
       outsideA < 0.05 &&
       outsideB < 0.05 &&
-      bm.portalHoleDiameterMm >= bm.ballDiameterMm + 0.60;
+      bm.portalHoleDiameterMm >= bm.ballDiameterMm + 0.72;
 
     const corridorIslands = countTwoLayerConnectedComponents(corrA, corrB, portals);
     const slotIslands = countTwoLayerConnectedComponents(slotA, slotB, portals);
