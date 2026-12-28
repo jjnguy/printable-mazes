@@ -4,7 +4,7 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=8';
+import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=9';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -22,41 +22,56 @@ export function computeCaptiveBallMetrics(minChannelMm, maxChannelMm, wallHeight
   const Wmin = Math.max(3.4, Number(minChannelMm) || 6.0);
   const Wmax = Math.max(Wmin, Number(maxChannelMm) || Wmin);
   const zGap = clampNum(Number(cfg.ballClearanceMm) || 0.22, 0.16, 0.40);
-  const radClear = twoSided ? Math.max(0.48, zGap * 2.0) : Math.max(0.42, zGap * 1.9);
-  const ballDiameterMm = twoSided
-    ? Number(clampNum(Wmin - 2 * radClear, 2.5, Math.min(10.5, Wmin - 0.96)).toFixed(2))
-    : Number(clampNum(Wmin - 2 * radClear, 2.5, Math.min(11.5, Wmin - 0.84)).toFixed(2));
+  // Slightly larger ball (tighter radial clearance) while still rolling freely print-in-place
+  const radClear = twoSided ? Math.max(0.42, zGap * 1.85) : Math.max(0.35, zGap * 1.65);
+  const ballDiameterMm = Number(
+    clampNum(Wmin - 2 * radClear, 2.6, Math.min(twoSided ? 10.6 : 11.6, Wmin - 2 * radClear)).toFixed(2)
+  );
   const R = ballDiameterMm * 0.5;
+  // Pole-to-flat-base height when the print-in-place ball tumbles sideways (0.82R + 0.988R)
+  const minBallHeightMm = Number((1.808 * R).toFixed(2));
   const portalHoleDiameterMm = twoSided
-    ? Number(Math.min(Wmin - 0.18, ballDiameterMm + 0.76).toFixed(2))
+    ? Number(Math.min(Wmin - 0.16, ballDiameterMm + 0.68).toFixed(2))
     : null;
 
-  const retentionPerSide = clampNum(ballDiameterMm * 0.10, 0.38, 0.85);
-  const maxLipForSlot = Math.max(0.65, (Wmin - 1.8) * 0.5);
-  const lipOverhangMm = Number(
-    clampNum((Wmax - ballDiameterMm) * 0.5 + retentionPerSide, 0.72, maxLipForSlot).toFixed(2)
-  );
-  const slotWidthMm = Number(Math.max(1.8, Wmin - 2 * lipOverhangMm).toFixed(2));
-  const maxSlotWidthMm = Number(Math.max(1.8, Wmax - 2 * lipOverhangMm).toFixed(2));
+  // Constant-width centerline top slot (never balloons at L-corners, T-junctions, or 4-way crossings)
+  const targetSlot = Math.min(Wmin * 0.48, minBallHeightMm * 0.60, 4.6);
+  const slotWidthMm = Number(clampNum(targetSlot, 2.0, Math.max(2.0, minBallHeightMm - 1.15)).toFixed(2));
+  const maxSlotWidthMm = slotWidthMm;
 
-  // 45-deg lip surface must stay >= lipClearance away from the ball sphere at every height
+  // 45-deg stepped expansion from narrow centerline slot to full corridor (covers diagonal corner span)
+  const K = 7;
+  const straightOverhangMm = Number(Math.max(0.65, (Wmax - slotWidthMm) * 0.5).toFixed(2));
+  const diagOverhangMm = Number(Math.max(straightOverhangMm, Wmax * Math.SQRT1_2 - slotWidthMm * 0.5).toFixed(2));
+  const step = diagOverhangMm / K;
+
   const lipClearanceMm = Math.max(0.35, zGap * 1.5);
-  const lipStartOffsetMm = Number((1.24 * R + 1.415 * lipClearanceMm + zGap).toFixed(2));
-  const lipTopRimMm = 0.65;
-  const minWallHeightMm = Number((lipStartOffsetMm + lipOverhangMm + lipTopRimMm).toFixed(2));
+  const yCenterOffset = zGap + 0.82 * R;
+  const lipTopZOffsetMm = Number(
+    (yCenterOffset + Math.SQRT2 * (R + lipClearanceMm) - slotWidthMm * 0.5 + step).toFixed(2)
+  );
+  const lipStartOffsetMm = Number(Math.max(0.45, lipTopZOffsetMm - diagOverhangMm).toFixed(2));
+  // Thicker 1.10 mm top retaining rim (5-6 layers @ 0.2 mm) resists flexing open during play
+  const lipTopRimMm = 1.10;
+  const minWallHeightMm = Number((lipTopZOffsetMm + lipTopRimMm).toFixed(2));
   const effectiveWallHeightMm = Number(Math.max(Number(wallHeightMm) || 4.0, minWallHeightMm).toFixed(2));
 
   return {
     ballDiameterMm,
     ballRadiusMm: R,
+    minBallHeightMm,
     portalHoleDiameterMm,
     zGapMm: zGap,
     radialClearanceMm: Number(((Wmin - ballDiameterMm) * 0.5).toFixed(2)),
-    lipOverhangMm,
+    lipOverhangMm: straightOverhangMm,
+    diagOverhangMm,
     slotWidthMm,
     maxSlotWidthMm,
-    retentionOverlapMm: Number((ballDiameterMm - maxSlotWidthMm).toFixed(2)),
+    retentionOverlapMm: Number((minBallHeightMm - slotWidthMm).toFixed(2)),
     lipStartOffsetMm,
+    lipTopZOffsetMm,
+    lipTopRimMm,
+    lipTiers: K,
     minWallHeightMm,
     effectiveWallHeightMm
   };
@@ -692,75 +707,84 @@ function computeHangingLoopSpec(graph, hangingLoop) {
   return { cx: R * Math.cos(angle), cy: R * Math.sin(angle), outerR, holeR };
 }
 
-function computeSideBOpenSlot(corridorPathsB, band, k, K, step, ballMetrics, chamberMaskPaths, chamberCenter, chamberWidthMm, chamberDepthMm, chamberDoorPos, goalMode) {
+function buildCenterlineSlotPaths(corridorPaths, openEdges, ballMetrics, starSpec = null) {
   const CL = window.ClipperLib;
-  let openSlot = clipperOffsetPaths(corridorPathsB, -band, CL.JoinType.jtRound);
-  if (goalMode === 'center_star' && chamberMaskPaths && chamberMaskPaths.length && chamberCenter) {
+  const slotPolys = [];
+  if (openEdges && openEdges.length) {
+    for (let i = 0; i < openEdges.length; i++) {
+      const e = openEdges[i];
+      slotPolys.push(makeThickSegmentPoly(e.x0, e.y0, e.x1, e.y1, ballMetrics.slotWidthMm, true, 8));
+    }
+  }
+  if (starSpec && starSpec.chamberCenter) {
+    const { chamberCenter, chamberWidthMm, chamberDepthMm, chamberDoorPos } = starSpec;
     const sCham = Math.min(chamberWidthMm, chamberDepthMm);
     const rStarOuter = Math.max(2.0, sCham * 0.48);
     const rStarInner = Math.min(
-      ballMetrics.ballRadiusMm - 0.30,
-      Math.max(rStarOuter * 0.45, Math.min(rStarOuter * 0.54, ballMetrics.slotWidthMm * 0.52))
+      ballMetrics.minBallHeightMm * 0.34,
+      Math.max(rStarOuter * 0.44, Math.min(rStarOuter * 0.52, ballMetrics.slotWidthMm * 0.48))
     );
-    const baseStarPaths = toClipperPaths([makeStarPoly(chamberCenter.x, chamberCenter.y, rStarOuter, rStarInner, 5, Math.PI * 0.5)]);
-    const starExpand = (K - k) * step;
-    let starOpenK = starExpand > 0.01 ? clipperOffsetPaths(baseStarPaths, starExpand, CL.JoinType.jtRound) : baseStarPaths;
-    starOpenK = clipperExecutePaths(CL.ClipType.ctIntersection, starOpenK, corridorPathsB);
-    let slotK = clipperExecutePaths(CL.ClipType.ctDifference, openSlot, chamberMaskPaths);
-    slotK = clipperExecutePaths(CL.ClipType.ctUnion, slotK, starOpenK);
+    slotPolys.push(makeStarPoly(chamberCenter.x, chamberCenter.y, rStarOuter, rStarInner, 5, Math.PI * 0.5));
     if (chamberDoorPos) {
       const dx = chamberDoorPos.x - chamberCenter.x;
       const dy = chamberDoorPos.y - chamberCenter.y;
       const dLen = Math.hypot(dx, dy) || 1;
-      // Terminate connector cleanly inside the top arm of the star so all 5 points remain sharp
       const stopDist = Math.min(dLen * 0.4, rStarOuter * 0.42);
       const tx = chamberCenter.x + (dx / dLen) * stopDist;
       const ty = chamberCenter.y + (dy / dLen) * stopDist;
-      const slotW = Math.min(
-        Math.max(1.6, ballMetrics.slotWidthMm + (K - k) * step * 2),
-        Math.max(2.2, rStarInner * 1.9 + (K - k) * step * 2)
-      );
-      const conn = clipperExecutePaths(
-        CL.ClipType.ctIntersection,
-        toClipperPaths([makeThickSegmentPoly(chamberDoorPos.x, chamberDoorPos.y, tx, ty, slotW, true, 8)]),
-        corridorPathsB
-      );
-      slotK = clipperExecutePaths(CL.ClipType.ctUnion, slotK, conn);
+      const connW = Math.min(ballMetrics.slotWidthMm, Math.max(1.8, rStarInner * 1.85));
+      slotPolys.push(makeThickSegmentPoly(chamberDoorPos.x, chamberDoorPos.y, tx, ty, connW, true, 8));
     }
-    openSlot = slotK;
   }
-  return openSlot;
+  if (!slotPolys.length) return [];
+  const raw = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(slotPolys));
+  return clipperExecutePaths(CL.ClipType.ctIntersection, raw, corridorPaths);
 }
 
-function buildSideBWallAndLipGeo(params) {
+function buildCenterlineWallAndLipGeo({ wallPaths, corridorPaths, slotPaths, baseTopZ, wallH, ballMetrics, inverted = false }) {
   const CL = window.ClipperLib;
-  const { wallPathsB, corridorPathsB, wallH, ballMetrics, chamberMaskPaths, chamberCenter, chamberWidthMm, chamberDepthMm, chamberDoorPos, goalMode } = params;
-  const K = 5;
-  const step = ballMetrics.lipOverhangMm / K;
+  const K = ballMetrics.lipTiers || 7;
+  const maxOverhang = ballMetrics.diagOverhangMm;
+  const step = maxOverhang / K;
   const zOverlap = 0.03;
   const sink = 0.06;
-  const lipStartOffset = ballMetrics.lipStartOffsetMm;
-  const lipOverhang = ballMetrics.lipOverhangMm;
-  const lipRimH = Math.max(0.65, wallH - (lipStartOffset + lipOverhang));
+  const zTopLip = ballMetrics.lipTopZOffsetMm;
+  const zLipStart = Math.max(0.4, zTopLip - maxOverhang);
   const tierGeos = [];
+  const wallTree = clipperExecuteTree(CL.ClipType.ctUnion, wallPaths);
 
-  const wallTreeB = clipperExecuteTree(CL.ClipType.ctUnion, wallPathsB);
-  const wallBaseGeo = extrudePolyTreeToGeometry(wallTreeB, Math.max(0.02, wallH - (lipStartOffset + step)), wallH + sink);
-  if (wallBaseGeo) tierGeos.push(wallBaseGeo);
-
-  for (let k = 1; k <= K; k++) {
-    const band = step * k;
-    const openSlot = computeSideBOpenSlot(
-      corridorPathsB, band, k, K, step, ballMetrics,
-      chamberMaskPaths, chamberCenter, chamberWidthMm, chamberDepthMm, chamberDoorPos, goalMode
-    );
-    const lipBand = clipperExecutePaths(CL.ClipType.ctDifference, corridorPathsB, openSlot);
-    const tierPaths = clipperExecutePaths(CL.ClipType.ctUnion, wallPathsB, lipBand);
-    const tierTree = clipperExecuteTree(CL.ClipType.ctUnion, tierPaths);
-    const zBot = k === K ? 0 : Math.max(0.02, wallH - (lipStartOffset + step * (k + 1)));
-    const zTop = (k === K ? lipRimH : (wallH - (lipStartOffset + step * k))) + zOverlap;
-    const tierGeo = extrudePolyTreeToGeometry(tierTree, zBot, zTop);
-    if (tierGeo) tierGeos.push(tierGeo);
+  if (!inverted) {
+    const baseGeo = extrudePolyTreeToGeometry(wallTree, Math.max(0.02, baseTopZ - sink), baseTopZ + zLipStart + step);
+    if (baseGeo) tierGeos.push(baseGeo);
+    for (let k = 1; k <= K; k++) {
+      const expand = (K - k) * step;
+      const openSlotK = expand > 0.01
+        ? clipperExecutePaths(CL.ClipType.ctIntersection, clipperOffsetPaths(slotPaths, expand, CL.JoinType.jtRound), corridorPaths)
+        : slotPaths;
+      const lipBandK = clipperExecutePaths(CL.ClipType.ctDifference, corridorPaths, openSlotK);
+      const tierPathsK = clipperExecutePaths(CL.ClipType.ctUnion, wallPaths, lipBandK);
+      const tierTreeK = clipperExecuteTree(CL.ClipType.ctUnion, tierPathsK);
+      const zBot = baseTopZ + zLipStart + step * (k - 1) - zOverlap;
+      const zTop = k < K ? (baseTopZ + zLipStart + step * k) : (baseTopZ + wallH);
+      const tGeo = extrudePolyTreeToGeometry(tierTreeK, zBot, zTop);
+      if (tGeo) tierGeos.push(tGeo);
+    }
+  } else {
+    const baseGeo = extrudePolyTreeToGeometry(wallTree, Math.max(0.02, wallH - (zLipStart + step)), wallH + sink);
+    if (baseGeo) tierGeos.push(baseGeo);
+    for (let k = 1; k <= K; k++) {
+      const expand = (K - k) * step;
+      const openSlotK = expand > 0.01
+        ? clipperExecutePaths(CL.ClipType.ctIntersection, clipperOffsetPaths(slotPaths, expand, CL.JoinType.jtRound), corridorPaths)
+        : slotPaths;
+      const lipBandK = clipperExecutePaths(CL.ClipType.ctDifference, corridorPaths, openSlotK);
+      const tierPathsK = clipperExecutePaths(CL.ClipType.ctUnion, wallPaths, lipBandK);
+      const tierTreeK = clipperExecuteTree(CL.ClipType.ctUnion, tierPathsK);
+      const zBot = k === K ? 0 : Math.max(0.02, wallH - (zLipStart + step * k));
+      const zTop = (k === K ? (wallH - (zLipStart + step * (K - 1))) : (wallH - (zLipStart + step * (k - 1)))) + zOverlap;
+      const tGeo = extrudePolyTreeToGeometry(tierTreeK, zBot, zTop);
+      if (tGeo) tierGeos.push(tGeo);
+    }
   }
 
   return concatNonIndexedGeometries(tierGeos);
@@ -772,8 +796,9 @@ export function buildMazePrintModel(cfg = {}) {
 
   const shape = cfg.shape === 'polar' ? 'polar' : 'rect';
   const roundJoins = cfg.wallJoin !== 'square';
-  const twoSided = Boolean(cfg.twoSided);
-  const captiveBall = Boolean(cfg.captiveBall || twoSided);
+  // Captive ball & 2-sided modes are restricted strictly to Rectangular/Square mazes
+  const twoSided = shape === 'rect' && Boolean(cfg.twoSided);
+  const captiveBall = shape === 'rect' && Boolean(cfg.captiveBall || twoSided);
   const portalCount = Math.min(6, Math.max(1, Math.round(Number(cfg.portalCount) || 1)));
 
   const graph = shape === 'polar'
@@ -1059,8 +1084,8 @@ export function buildMazePrintModel(cfg = {}) {
     basePaths = clipperExecutePaths(CL.ClipType.ctUnion, basePaths, toClipperPaths(earTabPolys));
   }
 
-  // Central Star Sanctuary marker (Side A only in 1-sided mode; 2-sided mode uses Side B's carved Star Window)
-  if (!twoSided && graph.goalMode === 'center_star' && graph.chamberCenter) {
+  // Central Star Sanctuary floor badge (omitted in captiveBall/2-sided modes, which use a carved Star Window roof)
+  if (!captiveBall && !twoSided && graph.goalMode === 'center_star' && graph.chamberCenter) {
     const sCham = Math.min(graph.chamberWidthMm, graph.chamberDepthMm);
     const rStarOuter = Math.max(1.8, sCham * 0.36);
     const rStarInner = rStarOuter * 0.43;
@@ -1189,36 +1214,35 @@ export function buildMazePrintModel(cfg = {}) {
 
     const corridorPathsA = clipperExecutePaths(CL.ClipType.ctDifference, playableAreaPaths, wallPaths);
     const corridorPathsB = clipperExecutePaths(CL.ClipType.ctDifference, playableAreaPathsB, wallPathsB);
+    const starSpecB = graph.goalMode === 'center_star'
+      ? {
+          chamberCenter: graph.chamberCenter,
+          chamberWidthMm: graph.chamberWidthMm,
+          chamberDepthMm: graph.chamberDepthMm,
+          chamberDoorPos: graph.chamberDoorPos
+        }
+      : null;
+    const slotPathsA = buildCenterlineSlotPaths(corridorPathsA, graph.openEdges, ballMetrics, null);
+    const slotPathsB = buildCenterlineSlotPaths(corridorPathsB, graph.openEdgesB, ballMetrics, starSpecB);
 
-    const wallBGeo = buildSideBWallAndLipGeo({
-      wallPathsB,
-      corridorPathsB,
+    const wallBGeo = buildCenterlineWallAndLipGeo({
+      wallPaths: wallPathsB,
+      corridorPaths: corridorPathsB,
+      slotPaths: slotPathsB,
+      baseTopZ: 0,
       wallH,
       ballMetrics,
-      chamberMaskPaths,
-      chamberCenter: graph.chamberCenter,
-      chamberWidthMm: graph.chamberWidthMm,
-      chamberDepthMm: graph.chamberDepthMm,
-      chamberDoorPos: graph.chamberDoorPos,
-      goalMode: graph.goalMode
+      inverted: true
     });
-
-    const lipStartZA = midTop + ballMetrics.lipStartOffsetMm;
-    const wallTopZ = totalH;
-    const wallTreeA = clipperExecuteTree(CL.ClipType.ctUnion, wallPaths);
-    const tierGeosA = [extrudePolyTreeToGeometry(wallTreeA, midTop - sink, lipStartZA + step)];
-    for (let k = 1; k <= K; k++) {
-      const band = step * k;
-      const openSlot = clipperOffsetPaths(corridorPathsA, -band, CL.JoinType.jtRound);
-      const lipBand = clipperExecutePaths(CL.ClipType.ctDifference, corridorPathsA, openSlot);
-      const tierPaths = clipperExecutePaths(CL.ClipType.ctUnion, wallPaths, lipBand);
-      const tierTree = clipperExecuteTree(CL.ClipType.ctUnion, tierPaths);
-      const zBot = lipStartZA + step * k - zOverlap;
-      const zTop = k < K ? lipStartZA + step * (k + 1) : Math.max(wallTopZ, lipStartZA + step * K + 0.4);
-      const tGeo = extrudePolyTreeToGeometry(tierTree, zBot, zTop);
-      if (tGeo) tierGeosA.push(tGeo);
-    }
-    const wallAGeo = concatNonIndexedGeometries(tierGeosA);
+    const wallAGeo = buildCenterlineWallAndLipGeo({
+      wallPaths,
+      corridorPaths: corridorPathsA,
+      slotPaths: slotPathsA,
+      baseTopZ: midTop,
+      wallH,
+      ballMetrics,
+      inverted: false
+    });
 
     const wallGeo = concatNonIndexedGeometries([wallBGeo, wallAGeo]);
     const ballGeo = buildCaptiveBallGeometry(graph.ballStartPos.x, graph.ballStartPos.y, midTop, ballMetrics);
@@ -1278,27 +1302,25 @@ export function buildMazePrintModel(cfg = {}) {
   let wallGeo = null;
   let ballGeo = null;
   if (ballMetrics && wallTree) {
-    // Vertical walls up to the lip start, then a stair of K tiers whose inner corners sit exactly on a
-    // 45-degree line (support-free) until the full lip overhang is reached; top tier rises to the wall top.
-    const lipStartZ = baseH + ballMetrics.lipStartOffsetMm;
-    const wallTopZ = baseH + wallH;
-    const K = 5;
-    const step = ballMetrics.lipOverhangMm / K;
-    const zOverlap = 0.03;
     const corridorPaths = clipperExecutePaths(CL.ClipType.ctDifference, playableAreaPaths, wallPaths);
-    const tierGeos = [extrudePolyTreeToGeometry(wallTree, Math.max(0.02, baseH - sink), lipStartZ + step)];
-    for (let k = 1; k <= K; k++) {
-      const band = step * k;
-      const openSlot = clipperOffsetPaths(corridorPaths, -band, CL.JoinType.jtRound);
-      const lipBand = clipperExecutePaths(CL.ClipType.ctDifference, corridorPaths, openSlot);
-      const tierPaths = clipperExecutePaths(CL.ClipType.ctUnion, wallPaths, lipBand);
-      const tierTree = clipperExecuteTree(CL.ClipType.ctUnion, tierPaths);
-      const zBot = lipStartZ + step * k - zOverlap;
-      const zTop = k < K ? lipStartZ + step * (k + 1) : Math.max(wallTopZ, lipStartZ + step * K + 0.4);
-      const tGeo = extrudePolyTreeToGeometry(tierTree, zBot, zTop);
-      if (tGeo) tierGeos.push(tGeo);
-    }
-    wallGeo = concatNonIndexedGeometries(tierGeos);
+    const starSpec = graph.goalMode === 'center_star'
+      ? {
+          chamberCenter: graph.chamberCenter,
+          chamberWidthMm: graph.chamberWidthMm,
+          chamberDepthMm: graph.chamberDepthMm,
+          chamberDoorPos: graph.chamberDoorPos
+        }
+      : null;
+    const slotPaths = buildCenterlineSlotPaths(corridorPaths, graph.openEdges, ballMetrics, starSpec);
+    wallGeo = buildCenterlineWallAndLipGeo({
+      wallPaths,
+      corridorPaths,
+      slotPaths,
+      baseTopZ: baseH,
+      wallH,
+      ballMetrics,
+      inverted: false
+    });
     ballGeo = buildCaptiveBallGeometry(graph.ballStartPos.x, graph.ballStartPos.y, baseH, ballMetrics);
   } else {
     wallGeo = wallTree
@@ -1523,17 +1545,27 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
     const corrA = clipperExecutePaths(CL.ClipType.ctDifference, playableA, wallA);
     const corrB = clipperExecutePaths(CL.ClipType.ctDifference, playableB, wallB);
     const bm = mazeModel.ballMetrics;
-    const slotA = clipperOffsetPaths(corrA, -bm.lipOverhangMm, CL.JoinType.jtRound);
-    const slotB = computeSideBOpenSlot(
-      corrB, bm.lipOverhangMm, 5, 5, bm.lipOverhangMm / 5, bm,
-      chamberMaskPaths, graph.chamberCenter, graph.chamberWidthMm, graph.chamberDepthMm, graph.chamberDoorPos, graph.goalMode
-    );
+    const starSpecB = graph.goalMode === 'center_star'
+      ? {
+          chamberCenter: graph.chamberCenter,
+          chamberWidthMm: graph.chamberWidthMm,
+          chamberDepthMm: graph.chamberDepthMm,
+          chamberDoorPos: graph.chamberDoorPos
+        }
+      : null;
+    const slotA = buildCenterlineSlotPaths(corrA, graph.openEdges, bm, null);
+    const slotB = buildCenterlineSlotPaths(corrB, graph.openEdgesB, bm, starSpecB);
     const ballA = clipperOffsetPaths(corrA, -(bm.ballRadiusMm + 0.10), CL.JoinType.jtRound);
     const ballB = clipperOffsetPaths(corrB, -(bm.ballRadiusMm + 0.10), CL.JoinType.jtRound);
     const styR = stylusModel.metrics.tipDiameterMm * 0.5 + 0.08;
     const styA = clipperOffsetPaths(slotA, -styR, CL.JoinType.jtRound);
     const styB = clipperOffsetPaths(slotB, -styR, CL.JoinType.jtRound);
     const portals = graph.portalCells || [];
+
+    const escapeRadius = bm.minBallHeightMm * 0.5 - 0.35;
+    const escapeAreaA = totalPathsAreaMm2(clipperOffsetPaths(slotA, -escapeRadius, CL.JoinType.jtRound));
+    const escapeAreaB = totalPathsAreaMm2(clipperOffsetPaths(slotB, -escapeRadius, CL.JoinType.jtRound));
+    const ballTrappedEverywhereOk = escapeAreaA < 0.01 && escapeAreaB < 0.01;
 
     const portalHolePaths = toClipperPaths(
       portals.map((p) => makeCirclePoly(p.x, p.y, bm.portalHoleDiameterMm * 0.5, 32))
@@ -1544,7 +1576,7 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
       portals.length >= 1 &&
       outsideA < 0.05 &&
       outsideB < 0.05 &&
-      bm.portalHoleDiameterMm >= bm.ballDiameterMm + 0.65;
+      bm.portalHoleDiameterMm >= bm.ballDiameterMm + 0.60;
 
     const corridorIslands = countTwoLayerConnectedComponents(corrA, corrB, portals);
     const slotIslands = countTwoLayerConnectedComponents(slotA, slotB, portals);
@@ -1553,6 +1585,7 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
 
     const ok =
       portalsInsideCorridorsOk &&
+      ballTrappedEverywhereOk &&
       corridorIslands === 1 &&
       slotIslands === 1 &&
       ballPassableIslands === 1 &&
@@ -1564,6 +1597,7 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
       ballPassableIslands,
       stylusPassableIslands,
       portalsInsideCorridorsOk,
+      ballTrappedEverywhereOk,
       ok
     };
   }
@@ -1610,11 +1644,23 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
 
   let slotIslands = null;
   let ballPassableIslands = null;
+  let ballTrappedEverywhereOk = true;
   let stylusPassableIslands = 0;
   if (captiveBall) {
-    const slotPaths = clipperOffsetPaths(corridorPaths, -mazeModel.ballMetrics.lipOverhangMm, CL.JoinType.jtRound);
+    const bm = mazeModel.ballMetrics;
+    const starSpec = graph.goalMode === 'center_star'
+      ? {
+          chamberCenter: graph.chamberCenter,
+          chamberWidthMm: graph.chamberWidthMm,
+          chamberDepthMm: graph.chamberDepthMm,
+          chamberDoorPos: graph.chamberDoorPos
+        }
+      : null;
+    const slotPaths = buildCenterlineSlotPaths(corridorPaths, graph.openEdges, bm, starSpec);
     slotIslands = countSolidIslands(slotPaths);
-    const ballPaths = clipperOffsetPaths(corridorPaths, -(mazeModel.ballMetrics.ballRadiusMm + 0.10), CL.JoinType.jtRound);
+    const escapeRadius = bm.minBallHeightMm * 0.5 - 0.35;
+    ballTrappedEverywhereOk = totalPathsAreaMm2(clipperOffsetPaths(slotPaths, -escapeRadius, CL.JoinType.jtRound)) < 0.01;
+    const ballPaths = clipperOffsetPaths(corridorPaths, -(bm.ballRadiusMm + 0.10), CL.JoinType.jtRound);
     ballPassableIslands = countSolidIslands(ballPaths);
     stylusPassableIslands = countSolidIslands(
       clipperOffsetPaths(slotPaths, -(stylusModel.metrics.tipDiameterMm * 0.5 + 0.08), CL.JoinType.jtRound)
@@ -1628,9 +1674,9 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
   const ok =
     corridorIslands === 1 &&
     stylusPassableIslands === 1 &&
-    (!captiveBall || (slotIslands === 1 && ballPassableIslands === 1));
+    (!captiveBall || (slotIslands === 1 && ballPassableIslands === 1 && ballTrappedEverywhereOk));
 
-  return { corridorIslands, slotIslands, ballPassableIslands, stylusPassableIslands, ok };
+  return { corridorIslands, slotIslands, ballPassableIslands, stylusPassableIslands, ballTrappedEverywhereOk, ok };
 }
 
 /* ============================================================================

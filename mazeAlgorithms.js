@@ -929,11 +929,11 @@ export function generateRectMazeGraph(params = {}) {
   let c0 = -1, c1 = -1, r0 = -1, r1 = -1;
 
   if (goalMode === 'center_star') {
-    const spanC = twoSided
-      ? ((2 * channelW_x + T <= 14.2 && cols >= 6) ? 2 : 1)
+    const spanC = captiveBall
+      ? 1
       : ((cols % 2 === 1 && cols >= 7) ? 3 : (cols >= 5 ? 2 : 1));
-    const spanR = twoSided
-      ? ((2 * channelW_y + T <= 14.2 && rows >= 6) ? 2 : 1)
+    const spanR = captiveBall
+      ? 1
       : ((rows % 2 === 1 && rows >= 7) ? 3 : (rows >= 5 ? 2 : 1));
     c0 = Math.floor((cols - spanC) / 2);
     c1 = c0 + spanC - 1;
@@ -1136,6 +1136,32 @@ export function generateRectMazeGraph(params = {}) {
 
     const wallSegments = emitRectWalls(openSetA, false);
     const wallSegmentsB = emitRectWalls(openSetB, true);
+    const emitRectOpenEdges = (openSet, excludeChamber) => {
+      const segs = [];
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const u = cellId(c, r);
+          const pU = cellCenter(c, r);
+          if (c < cols - 1) {
+            const v = cellId(c + 1, r);
+            if (openSet.has(edgeKey(u, v)) && !(excludeChamber && (inChamber[u] || inChamber[v]))) {
+              const pV = cellCenter(c + 1, r);
+              segs.push({ x0: pU.x, y0: pU.y, x1: pV.x, y1: pV.y });
+            }
+          }
+          if (r < rows - 1) {
+            const v = cellId(c, r + 1);
+            if (openSet.has(edgeKey(u, v)) && !(excludeChamber && (inChamber[u] || inChamber[v]))) {
+              const pV = cellCenter(c, r + 1);
+              segs.push({ x0: pU.x, y0: pU.y, x1: pV.x, y1: pV.y });
+            }
+          }
+        }
+      }
+      return segs;
+    };
+    const openEdges = emitRectOpenEdges(openSetA, false);
+    const openEdgesB = emitRectOpenEdges(openSetB, goalMode === 'center_star');
 
     const entCenter = cellCenter(entranceC, entranceR);
     const entranceDoorway = {
@@ -1228,6 +1254,8 @@ export function generateRectMazeGraph(params = {}) {
       seed,
       wallSegments,
       wallSegmentsB,
+      openEdges,
+      openEdgesB,
       entranceDoorway,
       exitDoorway,
       chamberCenter,
@@ -1284,8 +1312,8 @@ export function generateRectMazeGraph(params = {}) {
 
   // In center_star mode, open EXACTLY ONE doorway into the central star chamber on its north wall
   if (goalMode === 'center_star') {
-    const insideDoorId = cellId(chamberDoorC, r1);
-    const outsideDoorId = cellId(chamberDoorC, r1 + 1);
+    const insideDoorId = cellId(chamberDoorC, chamberDoorInsideR);
+    const outsideDoorId = cellId(chamberDoorC, chamberDoorOutsideR);
     openSet.add(edgeKey(insideDoorId, outsideDoorId));
     // Connect all interior chamber cells into one open Star Sanctuary
     for (let r = r0; r <= r1; r++) {
@@ -1293,6 +1321,29 @@ export function generateRectMazeGraph(params = {}) {
         const u = cellId(c, r);
         if (c < c1) openSet.add(edgeKey(u, cellId(c + 1, r)));
         if (r < r1) openSet.add(edgeKey(u, cellId(c, r + 1)));
+      }
+    }
+  }
+
+  const openEdges = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const u = cellId(c, r);
+      const pU = cellCenter(c, r);
+      const excl = captiveBall && goalMode === 'center_star';
+      if (c < cols - 1) {
+        const v = cellId(c + 1, r);
+        if (openSet.has(edgeKey(u, v)) && !(excl && (inChamber[u] || inChamber[v]))) {
+          const pV = cellCenter(c + 1, r);
+          openEdges.push({ x0: pU.x, y0: pU.y, x1: pV.x, y1: pV.y });
+        }
+      }
+      if (r < rows - 1) {
+        const v = cellId(c, r + 1);
+        if (openSet.has(edgeKey(u, v)) && !(excl && (inChamber[u] || inChamber[v]))) {
+          const pV = cellCenter(c, r + 1);
+          openEdges.push({ x0: pU.x, y0: pU.y, x1: pV.x, y1: pV.y });
+        }
       }
     }
   }
@@ -1375,6 +1426,17 @@ export function generateRectMazeGraph(params = {}) {
 
   const solutionSteps = Math.max(0, bfsPath.length - 1);
   const unreachableCells = countUnreachableCells(nodeCount, fullAdj, openSet, entranceId, null);
+  const chamberDoorPos = goalMode === 'center_star'
+    ? cellCenter(chamberDoorC, chamberDoorOutsideR)
+    : null;
+  const chamberBounds = goalMode === 'center_star'
+    ? {
+        xMin: xLeft + c0 * pitchX,
+        xMax: xLeft + c1 * pitchX + channelW_x,
+        yMin: yBottom + r0 * pitchY,
+        yMax: yBottom + r1 * pitchY + channelW_y
+      }
+    : null;
 
   return {
     shape: 'rect',
@@ -1400,11 +1462,14 @@ export function generateRectMazeGraph(params = {}) {
     braidPct,
     seed,
     wallSegments,
+    openEdges,
     entranceDoorway,
     exitDoorway,
     chamberCenter,
     chamberWidthMm,
     chamberDepthMm,
+    chamberDoorPos,
+    chamberBounds,
     solutionWaypointsMm,
     solutionSteps
   };
@@ -1420,9 +1485,10 @@ export function generatePolarMazeGraph(params = {}) {
     : 'backtracker';
   const braidPct = clamp(Number(params.braidPct) || 0, 0, 35);
   const seed = String(params.seed ?? '1337');
-  const twoSided = Boolean(params.twoSided);
-  const captiveBall = Boolean(params.captiveBall || twoSided);
-  const portalCount = clamp(Math.round(Number(params.portalCount) || 1), 1, 6);
+  // Captive ball & 2-sided modes are restricted to Rectangular/Square mazes
+  const twoSided = false;
+  const captiveBall = false;
+  const portalCount = 1;
   const wallJoin = params.wallJoin === 'square' ? 'square' : 'round';
 
   const R_outer = Math.max(25, (Number(params.diameterMm) || 120) * 0.5);

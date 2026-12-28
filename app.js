@@ -9,10 +9,10 @@ import {
   auditMazeConnectivity,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=8';
-import { buildStylusModel } from './stylusGenerator.js?v=8';
-import { buildChainModel } from './chainGenerator.js?v=8';
-import { initIntroModal } from './introModal.js?v=8';
+} from './mazeGenerators.js?v=9';
+import { buildStylusModel } from './stylusGenerator.js?v=9';
+import { buildChainModel } from './chainGenerator.js?v=9';
+import { initIntroModal } from './introModal.js?v=9';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -250,7 +250,7 @@ const PRESETS = {
       complexity: 12,
       algorithm: 'backtracker',
       braidPct: 0,
-      wallHeightMm: 7.0,
+      wallHeightMm: 9.0,
       wallThicknessMm: 1.6,
       outerWallExtraMm: 0.6,
       baseHeightMm: 2.0,
@@ -311,7 +311,7 @@ const PRESETS = {
       complexity: 10,
       algorithm: 'backtracker',
       braidPct: 0,
-      wallHeightMm: 7.0,
+      wallHeightMm: 9.0,
       wallThicknessMm: 1.6,
       outerWallExtraMm: 0.6,
       baseHeightMm: 2.0,
@@ -455,6 +455,10 @@ function sanitizeConfigObject(rawCfg) {
     chainClearanceMm: Number((Math.round(clampNum(c.chainClearanceMm, 0.25, 0.50, def.chainClearanceMm) / 0.05) * 0.05).toFixed(2))
   };
 
+  if (out.shape === 'polar') {
+    out.captiveBall = false;
+    out.twoSided = false;
+  }
   if (out.twoSided) out.captiveBall = true;
   if (out.markerRaiseMm > out.wallHeightMm - 0.35) {
     out.markerRaiseMm = Math.max(0.4, Number((out.wallHeightMm - 0.35).toFixed(2)));
@@ -1143,15 +1147,19 @@ function updateStatsUI() {
     setVal('statChannelStylus', `${ms.channelWidthMm.toFixed(1)} / ⚪${bm.ballDiameterMm.toFixed(1)} / ${bm.slotWidthMm.toFixed(1)} / ${sm.tipDiameterMm.toFixed(1)} mm`);
     setVal(
       'ballFitHint',
-      `Ball Ø ${bm.ballDiameterMm.toFixed(2)} mm · Top Slot ${bm.slotWidthMm.toFixed(2)} mm · 45° Lip ${bm.lipOverhangMm.toFixed(2)} mm · Min Wall ${bm.minWallHeightMm.toFixed(1)} mm`
+      `Ball Ø ${bm.ballDiameterMm.toFixed(2)} mm · Constant Slot ${bm.slotWidthMm.toFixed(2)} mm · Rim ${bm.lipTopRimMm.toFixed(1)} mm · Min Wall ${bm.minWallHeightMm.toFixed(1)} mm`
     );
     if (ms.wallRaisedForBall) {
       setVal('val-wallHeightMm', `${state.cfg.wallHeightMm.toFixed(1)} → ${ms.effectiveWallHeightMm.toFixed(1)} mm`);
     }
+  } else if (state.cfg.shape === 'polar') {
+    setVal('statChannelStylusLabel', 'Corridor / Stylus Tip');
+    setVal('statChannelStylus', `${ms.channelWidthMm.toFixed(2)} mm / ${sm.tipDiameterMm.toFixed(2)} mm`);
+    setVal('ballFitHint', 'Switch to Rectangular / Square maze to enable Captive Ball or 2-Sided mode.');
   } else {
     setVal('statChannelStylusLabel', 'Corridor / Stylus Tip');
     setVal('statChannelStylus', `${ms.channelWidthMm.toFixed(2)} mm / ${sm.tipDiameterMm.toFixed(2)} mm`);
-    setVal('ballFitHint', 'Enable to embed a support-free ball at Start held by a 45° upper retaining lip.');
+    setVal('ballFitHint', 'Rectangular / Square mazes only. Embeds a support-free ball at Start under a constant-width 45° retaining slot & Star Window.');
   }
   setVal('statSolution', ms.twoSided ? `${ms.solutionSteps} steps · ${ms.solutionFlips} flips` : `${ms.solutionSteps} steps`);
   const chainTris = ch?.chainGeo ? Math.round(ch.chainGeo.attributes.position.count / 3) : 0;
@@ -1578,6 +1586,12 @@ function bindEvents() {
       if (nextShape === 'polar') {
         state.cfg.complexity = Math.min(18, Math.max(4, Math.round(state.cfg.complexity * 0.6)));
         state.cfg.depthMm = state.cfg.widthMm;
+        if (state.cfg.captiveBall || state.cfg.twoSided) {
+          state.cfg.captiveBall = false;
+          state.cfg.twoSided = false;
+          state.flipPreview = false;
+          showToast('Captive Ball & 2-Sided modes are Rectangular/Square only — turned off for Circular.', 3200);
+        }
       } else {
         state.cfg.complexity = Math.min(32, Math.max(5, Math.round(state.cfg.complexity * 1.6)));
       }
@@ -1789,10 +1803,14 @@ function bindEvents() {
   document.getElementById('chkCaptiveBall').addEventListener('change', (e) => {
     flushPendingHistoryBeforeDiscreteChange();
     state.cfg.captiveBall = e.target.checked;
-    if (state.cfg.captiveBall && state.cfg.wallHeightMm < 6.5) {
-      state.cfg.wallHeightMm = 6.5;
-    }
-    if (!state.cfg.captiveBall) {
+    if (state.cfg.captiveBall) {
+      if (state.cfg.shape === 'polar') {
+        state.cfg.shape = 'rect';
+        state.cfg.complexity = Math.min(32, Math.max(5, Math.round(state.cfg.complexity * 1.6)));
+        showToast('Switched to Rectangular maze (Captive Ball requires Rectangular/Square).', 3200);
+      }
+      if (state.cfg.wallHeightMm < 8.5) state.cfg.wallHeightMm = 8.5;
+    } else {
       state.cfg.twoSided = false;
       state.flipPreview = false;
     }
@@ -1807,7 +1825,12 @@ function bindEvents() {
     state.cfg.twoSided = e.target.checked;
     if (state.cfg.twoSided) {
       state.cfg.captiveBall = true;
-      if (state.cfg.wallHeightMm < 6.5) state.cfg.wallHeightMm = 6.5;
+      if (state.cfg.shape === 'polar') {
+        state.cfg.shape = 'rect';
+        state.cfg.complexity = Math.min(32, Math.max(5, Math.round(state.cfg.complexity * 1.6)));
+        showToast('Switched to Rectangular maze (2-Sided mode requires Rectangular/Square).', 3200);
+      }
+      if (state.cfg.wallHeightMm < 8.5) state.cfg.wallHeightMm = 8.5;
     } else {
       state.flipPreview = false;
     }
@@ -1918,7 +1941,7 @@ window.__mazeStudioTest = {
       },
       {
         name: 'rect_star_captive_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-cb1', shape: 'rect', goalMode: 'center_star', captiveBall: true, ballClearanceMm: 0.22, complexity: 12, widthMm: 125, depthMm: 125, wallHeightMm: 7.0, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-cb1', shape: 'rect', goalMode: 'center_star', captiveBall: true, ballClearanceMm: 0.22, complexity: 12, widthMm: 125, depthMm: 125, wallHeightMm: 9.0, stylusMode: 'flat_wand' }
       },
       {
         name: 'rect_exit_captive_ball',
@@ -1926,15 +1949,16 @@ window.__mazeStudioTest = {
       },
       {
         name: 'rect_compact_star_captive_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-cb3', shape: 'rect', goalMode: 'center_star', captiveBall: true, ballClearanceMm: 0.22, complexity: 6, widthMm: 70, depthMm: 70, wallHeightMm: 7.0, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-cb3', shape: 'rect', goalMode: 'center_star', captiveBall: true, ballClearanceMm: 0.22, complexity: 6, widthMm: 70, depthMm: 70, wallHeightMm: 9.0, stylusMode: 'flat_wand' }
       },
       {
-        name: 'polar_star_captive_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-cb4', shape: 'polar', goalMode: 'center_star', captiveBall: true, ballClearanceMm: 0.22, complexity: 7, widthMm: 135, depthMm: 135, wallHeightMm: 7.0, stylusMode: 'flat_wand' }
+        name: 'rect_braided_4way_captive_ball',
+        cfg: { ...createDefaultConfig(), seed: 'test-cb4way', shape: 'rect', goalMode: 'center_star', braidPct: 30, algorithm: 'kruskal', captiveBall: true, ballClearanceMm: 0.22, complexity: 11, widthMm: 120, depthMm: 120, wallHeightMm: 9.0, stylusMode: 'flat_wand' }
       },
       {
-        name: 'polar_exit_captive_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-cb5', shape: 'polar', goalMode: 'outer_exit', captiveBall: true, ballClearanceMm: 0.22, complexity: 6, widthMm: 120, depthMm: 120, wallHeightMm: 6.5, stylusMode: 'flat_wand' }
+        name: 'polar_captive_ball_restricted',
+        expectRestricted: true,
+        cfg: { ...createDefaultConfig(), seed: 'test-cb-res', shape: 'polar', goalMode: 'center_star', captiveBall: true, twoSided: true, complexity: 7, widthMm: 135, depthMm: 135, wallHeightMm: 4.5, stylusMode: 'flat_wand' }
       },
       {
         name: 'rect_star_chained_flat',
@@ -1942,7 +1966,7 @@ window.__mazeStudioTest = {
       },
       {
         name: 'rect_exit_chained_long_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-ch2', shape: 'rect', goalMode: 'outer_exit', captiveBall: true, ballClearanceMm: 0.22, stylusChain: true, chainLengthMm: 280, chainClearanceMm: 0.35, complexity: 10, widthMm: 110, depthMm: 110, wallHeightMm: 7.0, stylusMode: 'flat_wand', stylusLengthMm: 90 }
+        cfg: { ...createDefaultConfig(), seed: 'test-ch2', shape: 'rect', goalMode: 'outer_exit', captiveBall: true, ballClearanceMm: 0.22, stylusChain: true, chainLengthMm: 280, chainClearanceMm: 0.35, complexity: 10, widthMm: 110, depthMm: 110, wallHeightMm: 9.0, stylusMode: 'flat_wand', stylusLengthMm: 90 }
       },
       {
         name: 'polar_star_chained_flat',
@@ -1953,12 +1977,12 @@ window.__mazeStudioTest = {
         cfg: { ...createDefaultConfig(), seed: 'test-ch4', shape: 'rect', goalMode: 'center_star', stylusChain: true, chainLengthMm: 190, chainClearanceMm: 0.40, complexity: 8, widthMm: 85, depthMm: 85, stylusMode: 'upright_wand', stylusLengthMm: 85 }
       },
       {
-        name: 'polar_exit_square_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-sq1', shape: 'polar', goalMode: 'outer_exit', wallJoin: 'square', captiveBall: true, ballClearanceMm: 0.22, complexity: 8, widthMm: 120, depthMm: 120, wallHeightMm: 7.0, stylusMode: 'flat_wand' }
+        name: 'polar_exit_square',
+        cfg: { ...createDefaultConfig(), seed: 'test-sq1', shape: 'polar', goalMode: 'outer_exit', wallJoin: 'square', complexity: 8, widthMm: 120, depthMm: 120, wallHeightMm: 4.5, stylusMode: 'flat_wand' }
       },
       {
-        name: 'polar_star_square_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-sq2', shape: 'polar', goalMode: 'center_star', wallJoin: 'square', captiveBall: true, ballClearanceMm: 0.22, complexity: 5, widthMm: 80, depthMm: 80, wallThicknessMm: 2.2, wallHeightMm: 7.0, stylusMode: 'flat_wand' }
+        name: 'polar_star_square',
+        cfg: { ...createDefaultConfig(), seed: 'test-sq2', shape: 'polar', goalMode: 'center_star', wallJoin: 'square', complexity: 5, widthMm: 80, depthMm: 80, wallThicknessMm: 2.2, wallHeightMm: 4.5, stylusMode: 'flat_wand' }
       },
       {
         name: 'rect_star_chained_3side_wrap',
@@ -1986,39 +2010,36 @@ window.__mazeStudioTest = {
       {
         name: 'rect_star_twosided_1hole',
         expectFlips: 1,
-        cfg: { ...createDefaultConfig(), seed: 'test-ts1', shape: 'rect', goalMode: 'center_star', twoSided: true, captiveBall: true, portalCount: 1, complexity: 10, widthMm: 120, depthMm: 120, wallHeightMm: 7.0, baseHeightMm: 2.0, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-ts1', shape: 'rect', goalMode: 'center_star', twoSided: true, captiveBall: true, portalCount: 1, complexity: 10, widthMm: 120, depthMm: 120, wallHeightMm: 9.0, baseHeightMm: 2.0, stylusMode: 'flat_wand' }
       },
       {
         name: 'rect_star_twosided_3holes',
         expectFlips: 3,
-        cfg: { ...createDefaultConfig(), seed: 'test-ts2', shape: 'rect', goalMode: 'center_star', twoSided: true, captiveBall: true, portalCount: 3, complexity: 10, widthMm: 120, depthMm: 120, wallHeightMm: 7.0, baseHeightMm: 2.0, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-ts2', shape: 'rect', goalMode: 'center_star', twoSided: true, captiveBall: true, portalCount: 3, complexity: 10, widthMm: 120, depthMm: 120, wallHeightMm: 9.0, baseHeightMm: 2.0, stylusMode: 'flat_wand' }
       },
       {
         name: 'rect_exit_twosided_4holes_braid',
         expectFlips: 3,
-        cfg: { ...createDefaultConfig(), seed: 'test-ts3', shape: 'rect', goalMode: 'outer_exit', braidPct: 15, twoSided: true, captiveBall: true, portalCount: 4, complexity: 10, widthMm: 120, depthMm: 120, wallHeightMm: 7.0, baseHeightMm: 2.0, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-ts3', shape: 'rect', goalMode: 'outer_exit', braidPct: 15, twoSided: true, captiveBall: true, portalCount: 4, complexity: 10, widthMm: 120, depthMm: 120, wallHeightMm: 9.0, baseHeightMm: 2.0, stylusMode: 'flat_wand' }
       },
       {
         name: 'rect_star_twosided_5holes',
         expectFlips: 5,
-        cfg: { ...createDefaultConfig(), seed: 'test-ts4', shape: 'rect', goalMode: 'center_star', algorithm: 'kruskal', twoSided: true, captiveBall: true, portalCount: 5, complexity: 12, widthMm: 135, depthMm: 135, wallHeightMm: 7.0, baseHeightMm: 2.0, stylusMode: 'flat_wand' }
-      },
-      {
-        name: 'polar_star_twosided_3holes',
-        expectFlips: 3,
-        cfg: { ...createDefaultConfig(), seed: 'test-ts5', shape: 'polar', goalMode: 'center_star', twoSided: true, captiveBall: true, portalCount: 3, complexity: 7, widthMm: 135, depthMm: 135, wallHeightMm: 7.0, baseHeightMm: 2.0, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-ts4', shape: 'rect', goalMode: 'center_star', algorithm: 'kruskal', twoSided: true, captiveBall: true, portalCount: 5, complexity: 12, widthMm: 135, depthMm: 135, wallHeightMm: 9.0, baseHeightMm: 2.0, stylusMode: 'flat_wand' }
       },
       {
         name: 'rect_twosided_chained_3side',
         expectFlips: 3,
         expectAnchorSide: 'south',
         expectFits220: true,
-        cfg: { ...createDefaultConfig(), seed: 'test-ts6', shape: 'rect', goalMode: 'center_star', twoSided: true, captiveBall: true, portalCount: 3, stylusChain: true, chainLengthMm: 340, chainClearanceMm: 0.35, complexity: 9, widthMm: 110, depthMm: 110, wallHeightMm: 7.0, baseHeightMm: 2.0, stylusMode: 'flat_wand', stylusLengthMm: 85 }
+        cfg: { ...createDefaultConfig(), seed: 'test-ts6', shape: 'rect', goalMode: 'center_star', twoSided: true, captiveBall: true, portalCount: 3, stylusChain: true, chainLengthMm: 340, chainClearanceMm: 0.35, complexity: 9, widthMm: 110, depthMm: 110, wallHeightMm: 9.0, baseHeightMm: 2.0, stylusMode: 'flat_wand', stylusLengthMm: 85 }
       }
     ];
 
-    const results = cases.map(({ name, cfg, expectAnchorSide, expectFits220, expectMinLengthMm, expectFlips }) => {
+    const results = cases.map(({ name, cfg, expectAnchorSide, expectFits220, expectMinLengthMm, expectFlips, expectRestricted }) => {
       const maze = buildMazePrintModel(cfg);
+      const effCaptiveBall = maze.stats.captiveBall;
+      const effTwoSided = Boolean(maze.stats.twoSided);
       const stylusOpeningMm = maze.ballMetrics ? maze.ballMetrics.slotWidthMm : maze.stats.channelWidthMm;
       const stylusCfg = maze.ballMetrics
         ? { ...cfg, wallHeightMm: maze.stats.effectiveWallHeightMm, stylusEyelet: cfg.stylusChain ? false : cfg.stylusEyelet }
@@ -2049,25 +2070,28 @@ window.__mazeStudioTest = {
       const tipFits = stylus.metrics.tipDiameterMm < stylusOpeningMm - 0.35;
       const solvable = maze.stats.solutionSteps >= 5;
 
-      const wallOk = cfg.twoSided
+      const wallOk = effTwoSided
         ? (isManifold(wallCheck) && Math.abs(wallCheck.bbox.minZ) < 0.01)
         : (isManifold(wallCheck) && wallCheck.bbox.minZ >= maze.stats.baseTopMm - 0.1);
       const markerOk = markerCheck.skipped || (
-        cfg.twoSided
+        effTwoSided
           ? isManifold(markerCheck)
           : (isManifold(markerCheck) && markerCheck.bbox.minZ >= maze.stats.baseTopMm - 0.1)
       );
-      const ballOk = !cfg.captiveBall || Boolean(
-        maze.ballGeo &&
-        maze.ballMetrics &&
-        isManifold(ballCheck) &&
-        ballCheck.bbox.minZ >= maze.stats.baseTopMm + 0.14 &&
-        maze.ballMetrics.ballDiameterMm < maze.stats.channelWidthMm - 0.7 &&
-        maze.ballMetrics.retentionOverlapMm >= 0.35 &&
-        maze.ballMetrics.slotWidthMm >= 1.8 &&
-        maze.ballMetrics.ballDiameterMm > maze.ballMetrics.maxSlotWidthMm + 0.35 &&
-        (!cfg.twoSided || (maze.ballMetrics.portalHoleDiameterMm >= maze.ballMetrics.ballDiameterMm + 0.65))
-      );
+      const ballOk = expectRestricted
+        ? (!effCaptiveBall && !effTwoSided && !maze.ballGeo && !maze.ballMetrics)
+        : (!effCaptiveBall || Boolean(
+            maze.ballGeo &&
+            maze.ballMetrics &&
+            isManifold(ballCheck) &&
+            ballCheck.bbox.minZ >= maze.stats.baseTopMm + 0.14 &&
+            maze.ballMetrics.ballDiameterMm < maze.stats.channelWidthMm - 0.65 &&
+            maze.ballMetrics.retentionOverlapMm >= 1.1 &&
+            maze.ballMetrics.lipTopRimMm >= 1.0 &&
+            maze.ballMetrics.slotWidthMm >= 2.0 &&
+            maze.ballMetrics.minBallHeightMm > maze.ballMetrics.maxSlotWidthMm + 1.0 &&
+            (!effTwoSided || (maze.ballMetrics.portalHoleDiameterMm >= maze.ballMetrics.ballDiameterMm + 0.60))
+          ));
       const chainOk = !cfg.stylusChain || Boolean(
         chain &&
         chainCheck.ok &&
@@ -2092,9 +2116,9 @@ window.__mazeStudioTest = {
           !maze.graph.centerPost &&
           !maze.graph.hubExcludedFromBall
         );
-      const connAudit = auditMazeConnectivity(maze, stylus, cfg);
+      const connAudit = auditMazeConnectivity(maze, stylus, { ...cfg, captiveBall: effCaptiveBall, twoSided: effTwoSided });
       const zeroDeadSpaceOk = maze.graph.unreachableCells === 0 && connAudit.ok;
-      const twoSidedOk = !cfg.twoSided || Boolean(
+      const twoSidedOk = !effTwoSided || Boolean(
         maze.graph.twoSided &&
         connAudit.portalsInsideCorridorsOk &&
         (!expectFlips || maze.graph.solutionFlips === expectFlips)
@@ -2239,44 +2263,31 @@ window.__mazeStudioTest = {
       state.viewMode = 'top';
       state.showSolution = true;
       applyMaterialPalette();
-    } else if (shotMode === 'ball_polar') {
+    } else if (shotMode === 'ball_braid_4way_top') {
       applySnapshotToState({
-        seed: 'orbit-ball',
-        palette: 'obsidian',
+        seed: 'test-cb4way',
+        palette: 'terracotta',
         cfg: {
           ...createDefaultConfig(),
-          shape: 'polar',
+          shape: 'rect',
           goalMode: 'center_star',
-          widthMm: 135,
-          depthMm: 135,
-          complexity: 7,
-          wallHeightMm: 7.0,
-          captiveBall: true,
-          ballClearanceMm: 0.22
-        }
-      });
-      state.viewMode = 'layers';
-      state.showSolution = false;
-      applyMaterialPalette();
-    } else if (shotMode === 'polar_exit_ball') {
-      applySnapshotToState({
-        seed: 'solid-hub',
-        palette: 'slate',
-        cfg: {
-          ...createDefaultConfig(),
-          shape: 'polar',
-          goalMode: 'outer_exit',
-          wallJoin: 'square',
+          braidPct: 30,
+          algorithm: 'kruskal',
           widthMm: 120,
           depthMm: 120,
-          complexity: 8,
-          wallHeightMm: 7.0,
+          complexity: 11,
+          wallHeightMm: 9.0,
           captiveBall: true,
           ballClearanceMm: 0.22
         }
       });
       state.viewMode = 'top';
-      state.showSolution = true;
+      state.showSolution = false;
+      applyMaterialPalette();
+    } else if (shotMode === 'ball_rect_star_top') {
+      applySnapshotToState(PRESETS['captive-ball']);
+      state.viewMode = 'top';
+      state.showSolution = false;
       applyMaterialPalette();
     } else if (shotMode === 'chain_rect') {
       applySnapshotToState(PRESETS['chained-travel']);
