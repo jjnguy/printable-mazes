@@ -276,26 +276,9 @@ function appendLinkB(pos, cx, cy, tx, ty, m) {
 }
 
 function buildSouthKeepouts(mazeGraph, cfg) {
-  const isPolar = mazeGraph.shape === 'polar';
-  const W = mazeGraph.widthMm;
-  const R_out = isPolar ? mazeGraph.outerRadiusMm : 0;
-  const entCx = isPolar ? 0 : (mazeGraph.entranceDoorway ? mazeGraph.entranceDoorway.cx : 0);
-  const keepouts = [[entCx - 9.0, entCx + 9.0]];
-
-  if (cfg.hangingLoop === 'bottom_left') {
-    let loopCx;
-    if (isPolar) {
-      loopCx = -(R_out + 3.1) * Math.SQRT1_2;
-    } else if (mazeGraph.entrancePos === 'corners') {
-      const halfTab = Math.max(2.9, Math.min(5.25, ((mazeGraph.entranceDoorway?.w || 6) + 2.8) * 0.5));
-      loopCx = Math.min(W * 0.5 - 7.1, entCx + halfTab + 5.6 + 3.2);
-    } else {
-      loopCx = -W * 0.5 + 11;
-    }
-    keepouts.push([loopCx - 9.5, loopCx + 9.5]);
-  }
-
-  return keepouts;
+  const entCx = mazeGraph.entranceDoorway ? mazeGraph.entranceDoorway.cx : 0;
+  const southTabHW = Number.isFinite(mazeGraph.southTabHalfWidthMm) ? mazeGraph.southTabHalfWidthMm : 5.5;
+  return [[entCx - (southTabHW + 3.0), entCx + (southTabHW + 3.0)]];
 }
 
 function isSouthXValid(xEnd, halfL, xMin, xMax, keepouts) {
@@ -389,10 +372,12 @@ function buildChainTrack(mazeGraph, stylusMetrics, cfg, metrics) {
   const pitch = metrics.pitch;
   const xSty = xMazeMax + Math.max(16, stylusMetrics.gripDiameterMm * 1.6);
   const xWest = xMazeMin - 7.5;
+  const southTabExt = Number.isFinite(mazeGraph.southTabProtrusionMm) ? mazeGraph.southTabProtrusionMm : 6.8;
   const yTopMin = Math.max(D * 0.5 + 15.5, 48);
+  const baseSouthGap = Math.max(15.5, southTabExt + 6.8);
   const yBot = (mazeGraph.entrancePos === 'corners' || cfg.entrancePos === 'corners')
-    ? -(D * 0.5 + 18.5)
-    : -(D * 0.5 + 15.5);
+    ? -(D * 0.5 + Math.max(18.5, southTabExt + 9.5))
+    : -(D * 0.5 + baseSouthGap);
 
   let ySty;
   let yPommel;
@@ -512,7 +497,7 @@ function buildChainTrack(mazeGraph, stylusMetrics, cfg, metrics) {
     });
   }
 
-  const tabPad = 6.8;
+  const tabPad = southTabExt;
   const minX = Math.min(xWest - metrics.nB_out, xMazeMin);
   const maxX = Math.max(xSty + Math.max(styHalfW, metrics.nB_out), xMazeMax);
   const minY = anchorSide === 'south'
@@ -653,15 +638,19 @@ export function measureChainClearances(linkFrames, mazeGraph, m, cfg = {}) {
   const D = mazeGraph.depthMm;
   const xMazeMin = Number.isFinite(mazeGraph.outerMinX) ? mazeGraph.outerMinX : -W * 0.5;
   const xMazeMax = Number.isFinite(mazeGraph.outerMaxX) ? mazeGraph.outerMaxX : W * 0.5;
-  const tabPad = 6.8;
+  const southTabExt = Number.isFinite(mazeGraph.southTabProtrusionMm) ? mazeGraph.southTabProtrusionMm : 6.8;
+  const southTabHW = Number.isFinite(mazeGraph.southTabHalfWidthMm) ? mazeGraph.southTabHalfWidthMm : 5.5;
   for (let k = 1; k < linkFrames.length - 1; k++) {
     const poly = getLinkFootprint2D(linkFrames[k], m);
     for (const [px, py] of poly) {
       const dx = px < xMazeMin ? (xMazeMin - px) : (px > xMazeMax ? (px - xMazeMax) : 0);
       const dy = Math.max(0, Math.abs(py) - D * 0.5);
       let dist = Math.hypot(dx, dy);
-      if (mazeGraph.entranceDoorway && Math.abs(px - mazeGraph.entranceDoorway.cx) <= 5.5 && py < -D * 0.5) {
-        dist = Math.min(dist, Math.max(0, -D * 0.5 - tabPad - py));
+      if (mazeGraph.entranceDoorway && southTabExt > 0 && py < -D * 0.5) {
+        const entCx = mazeGraph.entranceDoorway.cx;
+        const bx = Math.max(0, Math.abs(px - entCx) - southTabHW);
+        const by = Math.max(0, (-D * 0.5 - southTabExt) - py);
+        dist = Math.min(dist, Math.hypot(bx, by));
       }
       minMazeClearanceMm = Math.min(minMazeClearanceMm, dist);
     }

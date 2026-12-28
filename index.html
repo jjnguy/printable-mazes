@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=14" />
+  <link rel="stylesheet" href="styles.css?v=15" />
   <script type="importmap">
   {
     "imports": {
@@ -212,7 +212,7 @@
             <input type="checkbox" id="chkWireframe" />
             <span>🕸️ Wireframe</span>
           </label>
-          <button id="btnFlipView" class="mini-btn hidden-control" type="button" title="Flip plate to inspect Side B (Bottom)">🔄 Flip Side</button>
+          <button id="btnFlipView" class="mini-btn hidden-control" type="button" title="Flip plate to inspect Bottom QR or Side B">🔄 Flip Side</button>
           <button id="btnResetCamera" class="mini-btn" type="button">🎥 Reset View</button>
         </div>
 
@@ -229,7 +229,7 @@
         <!-- 1. Side-Wall QR Code -->
         <section class="card">
           <div class="card-header">
-            <h2>📱 Side-Wall QR Code</h2>
+            <h2>📱 QR Code Share Link</h2>
             <div style="display:flex;align-items:center;gap:8px;">
               <span class="badge-pill" id="qrBadge">Off</span>
               <button id="btnResetAll" class="btn-link" type="button" title="Reset options to defaults">Reset Defaults</button>
@@ -237,10 +237,10 @@
           </div>
           <label class="toggle-inline">
             <input type="checkbox" id="chkQrCode" />
-            <span>Embed Debossed QR Code in Left Wall</span>
+            <span>Embed Debossed QR Code (Bottom on 1-Sided, Side Wall on 2-Sided)</span>
           </label>
           <div id="qrControlsGroup" class="controls-body disabled">
-            <small class="hint" id="qrFitHint">Thickens the left outer wall to deboss a scannable QR code linking back to this exact maze configuration (seed &amp; maze options only; excludes stylus &amp; chain).</small>
+            <small class="hint" id="qrFitHint">1-sided mazes deboss the QR flat on the bottom face (zero extra width, large scannable modules). 2-sided mazes etch the QR vertically into a slightly thickened (+1.0 mm) left side wall.</small>
             <input
               type="text"
               id="qrUrlPreview"
@@ -388,9 +388,9 @@
           <div class="intro-feat">
             <div class="intro-feat-head">
               <span class="intro-feat-icon">📱</span>
-              <strong>Side-Wall QR Code Sharing</strong>
+              <strong>QR Code Sharing</strong>
             </div>
-            <p>Optionally thicken the left outer wall to deboss a scannable QR code linking right back to that exact maze.</p>
+            <p>Embed a scannable QR code on the bottom face (1-sided) or vertically in the left side wall (2-sided) linking right back to that exact maze.</p>
           </div>
           <div class="intro-feat">
             <div class="intro-feat-head">
@@ -446,6 +446,6 @@
     <form method="dialog"><button class="btn btn-secondary" type="submit">Close</button></form>
   </dialog>
 
-  <script type="module" src="app.js?v=14"></script>
+  <script type="module" src="app.js?v=15"></script>
 </body>
 </html>
