@@ -10,15 +10,15 @@ import {
   auditMazeConnectivity,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=13';
+} from './mazeGenerators.js?v=14';
 import {
   encodeMazeToCompactParam,
   decodeCompactMazeParam,
   buildCanonicalQrUrl
-} from './qrCode.js?v=13';
-import { buildStylusModel } from './stylusGenerator.js?v=13';
-import { buildChainModel } from './chainGenerator.js?v=13';
-import { initIntroModal } from './introModal.js?v=13';
+} from './qrCode.js?v=14';
+import { buildStylusModel } from './stylusGenerator.js?v=14';
+import { buildChainModel } from './chainGenerator.js?v=14';
+import { initIntroModal } from './introModal.js?v=14';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -117,7 +117,6 @@ function createDefaultConfig() {
     // Maze config (included in QR / Share URL)
     sizeMm: 120,
     complexity: 14, // cells per side (5..32)
-    braidPct: 0,
     entrancePos: 'bottom_center', // 'bottom_center' | 'corners'
     captiveBall: false,
     twoSided: false,
@@ -158,7 +157,6 @@ const PRESETS = {
       ...createDefaultConfig(),
       sizeMm: 175,
       complexity: 24,
-      braidPct: 10,
       entrancePos: 'corners',
       stylusTipRatio: 60,
       stylusLengthMm: 105
@@ -222,7 +220,6 @@ const VALID_ENUMS = {
 const SHARE_KEY_MAP = [
   ['sizeMm', 'w'],
   ['complexity', 'cx'],
-  ['braidPct', 'br'],
   ['entrancePos', 'ep'],
   ['captiveBall', 'cb'],
   ['twoSided', 'ts'],
@@ -289,7 +286,6 @@ function sanitizeConfigObject(rawCfg) {
   const out = {
     sizeMm: Math.round(clampNum(rawSize, 50, 210, def.sizeMm)),
     complexity: Math.round(clampNum(c.complexity, 5, 32, def.complexity)),
-    braidPct: Math.round(clampNum(c.braidPct, 0, 35, def.braidPct)),
     entrancePos: pick('entrancePos'),
     captiveBall: typeof c.captiveBall === 'boolean' ? c.captiveBall : def.captiveBall,
     twoSided: typeof c.twoSided === 'boolean' ? c.twoSided : def.twoSided,
@@ -1074,7 +1070,6 @@ function syncUIFromState() {
   };
   setSlider('inp-sizeMm', c.sizeMm, `${c.sizeMm} mm`);
   setSlider('inp-complexity', c.complexity, `${c.complexity} cells`);
-  setSlider('inp-braidPct', c.braidPct, `${c.braidPct}%`);
   setSlider('inp-portalCount', c.portalCount, `${c.portalCount} ${c.portalCount === 1 ? 'hole' : 'holes'}`);
   setSlider('inp-stylusTipRatio', c.stylusTipRatio, `${c.stylusTipRatio}%`);
   setSlider('inp-stylusLengthMm', c.stylusLengthMm, `${c.stylusLengthMm} mm`);
@@ -1261,7 +1256,6 @@ function buildPrintManifest(cfg, mazeStats, stylusMetrics, seed, ballMetrics = n
     '============================================================',
     `Seed:               "${seed}"`,
     `Shape / Goal:       Square · Central Star Sanctuary`,
-    `Extra Loops:        ${cfg.braidPct}% braided loops`,
     `Grid:               ${mazeStats.colsOrRings}`,
     `Maze Footprint:     ${mazeStats.widthMm.toFixed(1)} mm (W) x ${mazeStats.depthMm.toFixed(1)} mm (D)`,
     `Total Height:       ${mazeStats.totalHeightMm.toFixed(2)} mm (Z)`,
@@ -1549,7 +1543,6 @@ function bindEvents() {
 
   bindSlider('inp-sizeMm', 'sizeMm');
   bindSlider('inp-complexity', 'complexity');
-  bindSlider('inp-braidPct', 'braidPct');
   bindSlider('inp-portalCount', 'portalCount');
   bindSlider('inp-stylusTipRatio', 'stylusTipRatio');
   bindSlider('inp-stylusLengthMm', 'stylusLengthMm');
@@ -1677,8 +1670,8 @@ window.__mazeStudioTest = {
         cfg: { ...createDefaultConfig(), seed: 'test-2', entrancePos: 'corners', complexity: 10, sizeMm: 90, stylusMode: 'upright_wand' }
       },
       {
-        name: 'sq_star_braid',
-        cfg: { ...createDefaultConfig(), seed: 'test-3', braidPct: 15, complexity: 15, sizeMm: 130, stylusMode: 'flat_wand', stylusEyelet: false }
+        name: 'sq_star_no_eyelet',
+        cfg: { ...createDefaultConfig(), seed: 'test-3', complexity: 15, sizeMm: 130, stylusMode: 'flat_wand', stylusEyelet: false }
       },
       {
         name: 'sq_large',
@@ -1705,8 +1698,8 @@ window.__mazeStudioTest = {
         cfg: { ...createDefaultConfig(), seed: 'test-cb3', captiveBall: true, complexity: 6, sizeMm: 70, stylusMode: 'flat_wand' }
       },
       {
-        name: 'sq_braided_4way_captive_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-cb4way', braidPct: 30, captiveBall: true, complexity: 11, sizeMm: 120, stylusMode: 'flat_wand' }
+        name: 'sq_star_captive_ball_11x11',
+        cfg: { ...createDefaultConfig(), seed: 'test-cb4way', captiveBall: true, complexity: 11, sizeMm: 120, stylusMode: 'flat_wand' }
       },
       {
         name: 'sq_star_chained_flat',
@@ -1748,9 +1741,9 @@ window.__mazeStudioTest = {
         cfg: { ...createDefaultConfig(), seed: 'test-ts2', twoSided: true, captiveBall: true, portalCount: 3, complexity: 10, sizeMm: 120, stylusMode: 'flat_wand' }
       },
       {
-        name: 'sq_twosided_4holes_braid',
+        name: 'sq_twosided_4holes',
         expectFlips: 3,
-        cfg: { ...createDefaultConfig(), seed: 'test-ts3', braidPct: 15, twoSided: true, captiveBall: true, portalCount: 4, complexity: 10, sizeMm: 120, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-ts3', twoSided: true, captiveBall: true, portalCount: 4, complexity: 10, sizeMm: 120, stylusMode: 'flat_wand' }
       },
       {
         name: 'sq_star_twosided_5holes',
@@ -1775,7 +1768,7 @@ window.__mazeStudioTest = {
       {
         name: 'qr_twosided_3holes',
         expectFlips: 3,
-        cfg: { ...createDefaultConfig(), seed: 'qr-flip3', complexity: 10, sizeMm: 120, twoSided: true, captiveBall: true, portalCount: 3, qrCode: true, braidPct: 10 }
+        cfg: { ...createDefaultConfig(), seed: 'qr-flip3', complexity: 10, sizeMm: 120, twoSided: true, captiveBall: true, portalCount: 3, qrCode: true }
       },
       {
         name: 'qr_small_50mm',
@@ -1868,7 +1861,6 @@ window.__mazeStudioTest = {
             dec.cfg.sizeMm === cfg.sizeMm &&
             dec.cfg.complexity === cfg.complexity &&
             dec.cfg.entrancePos === cfg.entrancePos &&
-            dec.cfg.braidPct === cfg.braidPct &&
             dec.cfg.captiveBall === Boolean(cfg.captiveBall || cfg.twoSided) &&
             dec.cfg.twoSided === Boolean(cfg.twoSided) &&
             dec.cfg.portalCount === (cfg.twoSided ? cfg.portalCount : 1) &&
@@ -2129,7 +2121,6 @@ window.__mazeStudioTest = {
           dec.cfg.sizeMm === snap.cfg.sizeMm &&
           dec.cfg.complexity === snap.cfg.complexity &&
           dec.cfg.entrancePos === snap.cfg.entrancePos &&
-          dec.cfg.braidPct === snap.cfg.braidPct &&
           dec.cfg.captiveBall === Boolean(snap.cfg.captiveBall || snap.cfg.twoSided) &&
           dec.cfg.twoSided === Boolean(snap.cfg.twoSided) &&
           dec.cfg.portalCount === (snap.cfg.twoSided ? snap.cfg.portalCount : 1) &&

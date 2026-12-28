@@ -1,6 +1,6 @@
 ﻿// mazeAlgorithms.js
 // Deterministic seeded PRNG, Square maze graph generation,
-// Central Star Sanctuary topology, optional loop braiding,
+// Central Star Sanctuary topology,
 // and BFS shortest-path solving. Pure ES module (no DOM or Three.js).
 
 /**
@@ -295,41 +295,6 @@ function buildSpanningTree(activeSet, adjList, startNode, rng) {
   graftShortStubs(activeSet, adjList, openSet, startNode, rng);
   ensureFullConnectivity(activeSet, adjList, openSet, startNode);
   return openSet;
-}
-
-function applyBraiding(openSet, activeNodes, adjList, excludeSet, braidPct, rng) {
-  const pct = clamp(Number(braidPct) || 0, 0, 35);
-  if (pct <= 0) return;
-
-  const deadEnds = [];
-  for (let i = 0; i < activeNodes.length; i++) {
-    const u = activeNodes[i];
-    if (excludeSet.has(u)) continue;
-    const nbrs = adjList[u];
-    let openDeg = 0;
-    for (let j = 0; j < nbrs.length; j++) {
-      if (openSet.has(edgeKey(u, nbrs[j]))) openDeg++;
-    }
-    if (openDeg === 1 && nbrs.length >= 2) {
-      deadEnds.push(u);
-    }
-  }
-
-  shuffleInPlace(deadEnds, rng);
-  const toOpen = Math.round((deadEnds.length * pct) / 100);
-  for (let i = 0; i < toOpen; i++) {
-    const u = deadEnds[i];
-    const nbrs = adjList[u];
-    const closedNbrs = [];
-    for (let j = 0; j < nbrs.length; j++) {
-      const v = nbrs[j];
-      if (!openSet.has(edgeKey(u, v))) closedNbrs.push(v);
-    }
-    if (closedNbrs.length > 0) {
-      const pick = closedNbrs[Math.floor(rng() * closedNbrs.length)];
-      openSet.add(edgeKey(u, pick));
-    }
-  }
 }
 
 function partitionGridIntoRegions(activeSet, activeAdj, seedNodes, rng) {
@@ -664,7 +629,6 @@ function buildTwoSidedCoupledMaze({
   getSeedsA,
   getSeedsB,
   portalCount,
-  braidPct,
   rng,
   allowFiveFlips = true
 }) {
@@ -827,7 +791,7 @@ function buildTwoSidedCoupledMaze({
     }
   }
 
-  // Carve spanning tree + intra-region braiding independently in EVERY region and decoy pocket
+  // Carve spanning tree independently in EVERY region and decoy pocket
   const carveRegion = (regSet, baseAdj, destOpenSet, excludeSet) => {
     if (!regSet || regSet.size <= 1) return;
     const regAdj = filterAdjToRegion(regSet, baseAdj, nodeCount);
@@ -835,7 +799,6 @@ function buildTwoSidedCoupledMaze({
       ? startIdA
       : (excludeSet && regSet.has(goalApproachIdB) ? goalApproachIdB : regSet.values().next().value);
     const tree = buildSpanningTree(regSet, regAdj, seed, rng);
-    applyBraiding(tree, Array.from(regSet), regAdj, excludeSet || new Set(), braidPct, rng);
     for (const k of tree) destOpenSet.add(k);
   };
 
@@ -891,7 +854,6 @@ function solveBfs(nodeCount, adjList, openSet, startNode, goalNode) {
  */
 export function generateRectMazeGraph(params = {}) {
   const entrancePos = params.entrancePos === 'corners' ? 'corners' : 'bottom_center';
-  const braidPct = clamp(Number(params.braidPct) || 0, 0, 35);
   const seed = String(params.seed ?? '1337');
   const twoSided = Boolean(params.twoSided);
   const captiveBall = Boolean(params.captiveBall || twoSided);
@@ -1077,7 +1039,6 @@ export function generateRectMazeGraph(params = {}) {
       getSeedsA,
       getSeedsB,
       portalCount,
-      braidPct,
       rng,
       allowFiveFlips: true
     });
@@ -1218,7 +1179,6 @@ export function generateRectMazeGraph(params = {}) {
       pitchX,
       pitchY,
       entrancePos,
-      braidPct,
       seed,
       wallSegments,
       wallSegmentsB,
@@ -1270,9 +1230,6 @@ export function generateRectMazeGraph(params = {}) {
 
   const rng = createSeededRng(seed);
   const openSet = buildSpanningTree(activeSet, activeAdj, entranceId, rng);
-
-  const braidExclude = new Set([entranceId]);
-  applyBraiding(openSet, Array.from(activeSet), activeAdj, braidExclude, braidPct, rng);
 
   // Open EXACTLY ONE doorway into the central star chamber on its north wall
   const insideDoorId = cellId(chamberDoorC, chamberDoorInsideR);
@@ -1398,7 +1355,6 @@ export function generateRectMazeGraph(params = {}) {
     pitchX,
     pitchY,
     entrancePos,
-    braidPct,
     seed,
     wallSegments,
     openEdges,

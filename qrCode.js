@@ -11,7 +11,7 @@ function clamp(v, lo, hi) {
 /**
  * Encodes ONLY maze configuration into a compact, URL-safe, QR-friendly string.
  * Deliberately excludes stylus, chain, palette, wall height/thickness, and shape settings.
- * Format: seed~sizeMm~complexity[~flags36[~braidIdx[~portalCount]]]
+ * Format: seed~sizeMm~complexity[~flags36[~portalCount]]
  */
 export function encodeMazeToCompactParam(cfg = {}, seed = 'star-42') {
   const seedRaw = String(seed || 'star-42').trim().slice(0, 24) || 'star-42';
@@ -25,7 +25,6 @@ export function encodeMazeToCompactParam(cfg = {}, seed = 'star-42') {
     (captiveBall ? 4 : 0) |
     (twoSided ? 8 : 0) |
     (cfg.qrCode ? 16 : 0);
-  const braidIdx = Math.round(clamp(Number(cfg.braidPct) || 0, 0, 35) / 5);
   const portalCount = twoSided ? Math.round(clamp(Number(cfg.portalCount) || 1, 1, 6)) : 1;
 
   const parts = [
@@ -33,18 +32,14 @@ export function encodeMazeToCompactParam(cfg = {}, seed = 'star-42') {
     String(sizeMm),
     String(complexity),
     flags.toString(36),
-    String(braidIdx),
     String(portalCount)
   ];
 
   // Trim trailing defaults for shortest possible QR code version
-  if (parts[5] === '1') {
+  if (parts[4] === '1') {
     parts.pop();
-    if (parts[4] === '0') {
+    if (parts[3] === '0') {
       parts.pop();
-      if (parts[3] === '0') {
-        parts.pop();
-      }
     }
   }
 
@@ -76,10 +71,10 @@ export function decodeCompactMazeParam(paramStr) {
     const captiveBall = Boolean((flags & 4) || twoSided);
     const qrCode = Boolean(flags & 16);
 
-    const braidIdxRaw = parts[4] !== undefined ? parseInt(parts[4], 10) : 0;
-    const braidPct = Number.isFinite(braidIdxRaw) ? Math.round(clamp(braidIdxRaw * 5, 0, 35)) : 0;
-
-    const portalRaw = parts[5] !== undefined ? parseInt(parts[5], 10) : 1;
+    // Support both 5-part (parts[4] = portalCount) and legacy 6-part (parts[5] = portalCount) QR codes
+    const portalRaw = parts.length >= 6
+      ? parseInt(parts[5], 10)
+      : (parts[4] !== undefined ? parseInt(parts[4], 10) : 1);
     const portalCount = twoSided && Number.isFinite(portalRaw)
       ? Math.round(clamp(portalRaw, 1, 6))
       : 1;
@@ -90,7 +85,6 @@ export function decodeCompactMazeParam(paramStr) {
         sizeMm,
         complexity,
         entrancePos,
-        braidPct,
         captiveBall,
         twoSided,
         portalCount,

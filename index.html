@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=13" />
+  <link rel="stylesheet" href="styles.css?v=14" />
   <script type="importmap">
   {
     "imports": {
@@ -123,15 +123,6 @@
               <span class="val" id="val-complexity">14 cells</span>
             </label>
             <input type="range" id="inp-complexity" min="5" max="32" step="1" value="14" />
-          </div>
-
-          <div class="control-group compact">
-            <label for="inp-braidPct">
-              <span>Extra Loops / Braiding</span>
-              <span class="val" id="val-braidPct">0%</span>
-            </label>
-            <input type="range" id="inp-braidPct" min="0" max="35" step="5" value="0" />
-            <small class="hint">Removes some dead ends to create alternate loops &amp; paths.</small>
           </div>
 
           <div id="entrancePosGroup" class="control-group compact">
@@ -392,7 +383,7 @@
               <span class="intro-feat-icon">▦</span>
               <strong>Square Winding Mazes</strong>
             </div>
-            <p>Generate crisp, reproducible square mazes from any seed with fixed print-tuned walls and optional loops.</p>
+            <p>Generate crisp, reproducible square mazes from any seed with fixed print-tuned walls.</p>
           </div>
           <div class="intro-feat">
             <div class="intro-feat-head">
@@ -421,7 +412,7 @@
       <section class="intro-section intro-steps">
         <h3>How to Use It</h3>
         <ol>
-          <li><span><strong>Choose seed &amp; size:</strong> Roll a seed, adjust size, complexity, loops, and entrance placement.</span></li>
+          <li><span><strong>Choose seed &amp; size:</strong> Roll a seed, adjust size, complexity, and entrance placement.</span></li>
           <li><span><strong>Add optional features:</strong> Enable the side-wall QR code, captive rolling ball, or 2-sided flip maze.</span></li>
           <li><span><strong>Check the stylus fit:</strong> Preview the side-by-side stylus (or optional one-pass tether chain) and solution ribbon.</span></li>
           <li><span><strong>Download &amp; print:</strong> Export Maze STL, Stylus STL, or the full multi-color ZIP with print guide.</span></li>
@@ -455,6 +446,6 @@
     <form method="dialog"><button class="btn btn-secondary" type="submit">Close</button></form>
   </dialog>
 
-  <script type="module" src="app.js?v=13"></script>
+  <script type="module" src="app.js?v=14"></script>
 </body>
 </html>
