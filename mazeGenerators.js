@@ -4,7 +4,7 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=7';
+import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=8';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -18,12 +18,18 @@ const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
  * maxChannelMm: widest corridor the ball can sit in (sizes the lip so the ball can never lift out).
  */
 export function computeCaptiveBallMetrics(minChannelMm, maxChannelMm, wallHeightMm, cfg = {}) {
+  const twoSided = Boolean(cfg.twoSided);
   const Wmin = Math.max(3.4, Number(minChannelMm) || 6.0);
   const Wmax = Math.max(Wmin, Number(maxChannelMm) || Wmin);
   const zGap = clampNum(Number(cfg.ballClearanceMm) || 0.22, 0.16, 0.40);
-  const radClear = Math.max(0.42, zGap * 1.9);
-  const ballDiameterMm = Number(clampNum(Wmin - 2 * radClear, 2.5, Math.min(11.5, Wmin - 0.84)).toFixed(2));
+  const radClear = twoSided ? Math.max(0.48, zGap * 2.0) : Math.max(0.42, zGap * 1.9);
+  const ballDiameterMm = twoSided
+    ? Number(clampNum(Wmin - 2 * radClear, 2.5, Math.min(10.5, Wmin - 0.96)).toFixed(2))
+    : Number(clampNum(Wmin - 2 * radClear, 2.5, Math.min(11.5, Wmin - 0.84)).toFixed(2));
   const R = ballDiameterMm * 0.5;
+  const portalHoleDiameterMm = twoSided
+    ? Number(Math.min(Wmin - 0.18, ballDiameterMm + 0.76).toFixed(2))
+    : null;
 
   const retentionPerSide = clampNum(ballDiameterMm * 0.10, 0.38, 0.85);
   const maxLipForSlot = Math.max(0.65, (Wmin - 1.8) * 0.5);
@@ -43,6 +49,7 @@ export function computeCaptiveBallMetrics(minChannelMm, maxChannelMm, wallHeight
   return {
     ballDiameterMm,
     ballRadiusMm: R,
+    portalHoleDiameterMm,
     zGapMm: zGap,
     radialClearanceMm: Number(((Wmin - ballDiameterMm) * 0.5).toFixed(2)),
     lipOverhangMm,
@@ -565,31 +572,50 @@ function extrudePolyTreeToGeometry(polyTree, yBottom, yTop) {
     const allPts = [...outer];
     for (let h = 0; h < holes.length; h++) allPts.push(...holes[h]);
 
+    // Derive side-wall edges directly from the unmatched directed edges of earcut's actual triangles
+    // so collinear T-junctions or earcut point filtering can NEVER produce open half-edges.
+    const dirEdgeCount = new Map();
+    const bumpEdge = (u, v) => {
+      const k = `${u}|${v}`;
+      dirEdgeCount.set(k, (dirEdgeCount.get(k) || 0) + 1);
+    };
+
     for (let t = 0; t < tris.length; t++) {
       const [i0, i1, i2] = tris[t];
       const p0 = allPts[i0];
       const p1 = allPts[i1];
       const p2 = allPts[i2];
       const cross2D = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
-      const a = p0;
-      const b = cross2D >= 0 ? p1 : p2;
-      const c = cross2D >= 0 ? p2 : p1;
+      if (Math.abs(cross2D) < 1e-10) continue;
+      const ia = i0;
+      const ib = cross2D > 0 ? i1 : i2;
+      const ic = cross2D > 0 ? i2 : i1;
+      const a = allPts[ia];
+      const b = allPts[ib];
+      const c = allPts[ic];
 
       // Top face (+Y normal)
       pushTri(a.x, yTop, -a.y, b.x, yTop, -b.y, c.x, yTop, -c.y);
       // Bottom face (-Y normal)
       pushTri(a.x, yBottom, -a.y, c.x, yBottom, -c.y, b.x, yBottom, -b.y);
+
+      bumpEdge(ia, ib);
+      bumpEdge(ib, ic);
+      bumpEdge(ic, ia);
     }
 
-    const loops = [outer, ...holes];
-    for (let l = 0; l < loops.length; l++) {
-      const loop = loops[l];
-      const n = loop.length;
-      for (let i = 0; i < n; i++) {
-        const p0 = loop[i];
-        const p1 = loop[(i + 1) % n];
-        const x0 = p0.x, z0 = -p0.y;
-        const x1 = p1.x, z1 = -p1.y;
+    for (const [key, cnt] of dirEdgeCount.entries()) {
+      const sep = key.indexOf('|');
+      const u = Number(key.slice(0, sep));
+      const v = Number(key.slice(sep + 1));
+      const rev = dirEdgeCount.get(`${v}|${u}`) || 0;
+      const net = cnt - rev;
+      if (net <= 0) continue;
+      const p0 = allPts[u];
+      const p1 = allPts[v];
+      const x0 = p0.x, z0 = -p0.y;
+      const x1 = p1.x, z1 = -p1.y;
+      for (let copy = 0; copy < net; copy++) {
         pushTri(x0, yBottom, z0, x1, yBottom, z1, x1, yTop, z1);
         pushTri(x0, yBottom, z0, x1, yTop, z1, x0, yTop, z0);
       }
@@ -666,13 +692,89 @@ function computeHangingLoopSpec(graph, hangingLoop) {
   return { cx: R * Math.cos(angle), cy: R * Math.sin(angle), outerR, holeR };
 }
 
+function computeSideBOpenSlot(corridorPathsB, band, k, K, step, ballMetrics, chamberMaskPaths, chamberCenter, chamberWidthMm, chamberDepthMm, chamberDoorPos, goalMode) {
+  const CL = window.ClipperLib;
+  let openSlot = clipperOffsetPaths(corridorPathsB, -band, CL.JoinType.jtRound);
+  if (goalMode === 'center_star' && chamberMaskPaths && chamberMaskPaths.length && chamberCenter) {
+    const sCham = Math.min(chamberWidthMm, chamberDepthMm);
+    const rStarOuter = Math.max(2.0, sCham * 0.48);
+    const rStarInner = Math.min(
+      ballMetrics.ballRadiusMm - 0.30,
+      Math.max(rStarOuter * 0.45, Math.min(rStarOuter * 0.54, ballMetrics.slotWidthMm * 0.52))
+    );
+    const baseStarPaths = toClipperPaths([makeStarPoly(chamberCenter.x, chamberCenter.y, rStarOuter, rStarInner, 5, Math.PI * 0.5)]);
+    const starExpand = (K - k) * step;
+    let starOpenK = starExpand > 0.01 ? clipperOffsetPaths(baseStarPaths, starExpand, CL.JoinType.jtRound) : baseStarPaths;
+    starOpenK = clipperExecutePaths(CL.ClipType.ctIntersection, starOpenK, corridorPathsB);
+    let slotK = clipperExecutePaths(CL.ClipType.ctDifference, openSlot, chamberMaskPaths);
+    slotK = clipperExecutePaths(CL.ClipType.ctUnion, slotK, starOpenK);
+    if (chamberDoorPos) {
+      const dx = chamberDoorPos.x - chamberCenter.x;
+      const dy = chamberDoorPos.y - chamberCenter.y;
+      const dLen = Math.hypot(dx, dy) || 1;
+      // Terminate connector cleanly inside the top arm of the star so all 5 points remain sharp
+      const stopDist = Math.min(dLen * 0.4, rStarOuter * 0.42);
+      const tx = chamberCenter.x + (dx / dLen) * stopDist;
+      const ty = chamberCenter.y + (dy / dLen) * stopDist;
+      const slotW = Math.min(
+        Math.max(1.6, ballMetrics.slotWidthMm + (K - k) * step * 2),
+        Math.max(2.2, rStarInner * 1.9 + (K - k) * step * 2)
+      );
+      const conn = clipperExecutePaths(
+        CL.ClipType.ctIntersection,
+        toClipperPaths([makeThickSegmentPoly(chamberDoorPos.x, chamberDoorPos.y, tx, ty, slotW, true, 8)]),
+        corridorPathsB
+      );
+      slotK = clipperExecutePaths(CL.ClipType.ctUnion, slotK, conn);
+    }
+    openSlot = slotK;
+  }
+  return openSlot;
+}
+
+function buildSideBWallAndLipGeo(params) {
+  const CL = window.ClipperLib;
+  const { wallPathsB, corridorPathsB, wallH, ballMetrics, chamberMaskPaths, chamberCenter, chamberWidthMm, chamberDepthMm, chamberDoorPos, goalMode } = params;
+  const K = 5;
+  const step = ballMetrics.lipOverhangMm / K;
+  const zOverlap = 0.03;
+  const sink = 0.06;
+  const lipStartOffset = ballMetrics.lipStartOffsetMm;
+  const lipOverhang = ballMetrics.lipOverhangMm;
+  const lipRimH = Math.max(0.65, wallH - (lipStartOffset + lipOverhang));
+  const tierGeos = [];
+
+  const wallTreeB = clipperExecuteTree(CL.ClipType.ctUnion, wallPathsB);
+  const wallBaseGeo = extrudePolyTreeToGeometry(wallTreeB, Math.max(0.02, wallH - (lipStartOffset + step)), wallH + sink);
+  if (wallBaseGeo) tierGeos.push(wallBaseGeo);
+
+  for (let k = 1; k <= K; k++) {
+    const band = step * k;
+    const openSlot = computeSideBOpenSlot(
+      corridorPathsB, band, k, K, step, ballMetrics,
+      chamberMaskPaths, chamberCenter, chamberWidthMm, chamberDepthMm, chamberDoorPos, goalMode
+    );
+    const lipBand = clipperExecutePaths(CL.ClipType.ctDifference, corridorPathsB, openSlot);
+    const tierPaths = clipperExecutePaths(CL.ClipType.ctUnion, wallPathsB, lipBand);
+    const tierTree = clipperExecuteTree(CL.ClipType.ctUnion, tierPaths);
+    const zBot = k === K ? 0 : Math.max(0.02, wallH - (lipStartOffset + step * (k + 1)));
+    const zTop = (k === K ? lipRimH : (wallH - (lipStartOffset + step * k))) + zOverlap;
+    const tierGeo = extrudePolyTreeToGeometry(tierTree, zBot, zTop);
+    if (tierGeo) tierGeos.push(tierGeo);
+  }
+
+  return concatNonIndexedGeometries(tierGeos);
+}
+
 export function buildMazePrintModel(cfg = {}) {
   const CL = window.ClipperLib;
   if (!CL) throw new Error('ClipperLib is not loaded.');
 
   const shape = cfg.shape === 'polar' ? 'polar' : 'rect';
   const roundJoins = cfg.wallJoin !== 'square';
-  const captiveBall = Boolean(cfg.captiveBall);
+  const twoSided = Boolean(cfg.twoSided);
+  const captiveBall = Boolean(cfg.captiveBall || twoSided);
+  const portalCount = Math.min(6, Math.max(1, Math.round(Number(cfg.portalCount) || 1)));
 
   const graph = shape === 'polar'
     ? generatePolarMazeGraph({
@@ -685,6 +787,8 @@ export function buildMazePrintModel(cfg = {}) {
         braidPct: cfg.braidPct,
         seed: cfg.seed,
         captiveBall,
+        twoSided,
+        portalCount,
         wallJoin: cfg.wallJoin
       })
     : generateRectMazeGraph({
@@ -700,6 +804,8 @@ export function buildMazePrintModel(cfg = {}) {
         braidPct: cfg.braidPct,
         seed: cfg.seed,
         captiveBall,
+        twoSided,
+        portalCount,
         wallJoin: cfg.wallJoin
       });
 
@@ -708,7 +814,13 @@ export function buildMazePrintModel(cfg = {}) {
 
   let basePaths = [];
   let wallPaths = [];
+  let wallPathsB = [];
   let playableAreaPaths = [];
+  let playableAreaPathsB = [];
+  let chamberMaskPaths = [];
+  let southTabPoly = null;
+  let northTabPoly = null;
+  let bottomExitArrowPoly = null;
   const rawMarkerPolys = [];
   const earTabPolys = [];
 
@@ -762,6 +874,18 @@ export function buildMazePrintModel(cfg = {}) {
       : clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
 
     playableAreaPaths = toClipperPaths([innerPoly]);
+    playableAreaPathsB = playableAreaPaths;
+    if (twoSided && graph.wallSegmentsB) {
+      const wallPolysB = graph.wallSegmentsB.map((seg) =>
+        makeThickSegmentPoly(seg.x0, seg.y0, seg.x1, seg.y1, seg.thickness, roundJoins, 8)
+      );
+      const interiorWallsB = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolysB));
+      wallPathsB = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWallsB);
+      if (graph.goalMode === 'center_star' && graph.chamberBounds) {
+        const cb = graph.chamberBounds;
+        chamberMaskPaths = toClipperPaths([makeRectPoly(cb.xMin, cb.yMin, cb.xMax, cb.yMax)]);
+      }
+    }
 
     // Centered external Entrance threshold porch tab & directional block arrow aligned dead-center with the entrance opening
     const entDoorW = graph.entranceDoorway.w;
@@ -770,9 +894,8 @@ export function buildMazePrintModel(cfg = {}) {
     const entTabDepth = Math.max(5.4, Math.min(6.8, entTabW * 0.72));
     const entTabX0 = Math.max(-W * 0.5, entCx - entTabW * 0.5);
     const entTabX1 = Math.min(W * 0.5, entCx + entTabW * 0.5);
-    earTabPolys.push(
-      makeRoundedRectPoly(entTabX0, -D * 0.5 - entTabDepth, entTabX1, -D * 0.5 + T_out + 0.6, Math.min(2.6, entTabW * 0.35), 6)
-    );
+    southTabPoly = makeRoundedRectPoly(entTabX0, -D * 0.5 - entTabDepth, entTabX1, -D * 0.5 + T_out + 0.6, Math.min(2.6, entTabW * 0.35), 6);
+    earTabPolys.push(southTabPoly);
     const entArrowLen = Math.min(entTabDepth - 1.5, 4.3);
     const entArrowHeadW = Math.max(2.5, Math.min(entTabW - 1.8, entDoorW * 0.80, 4.4));
     const entArrowShaftW = Math.max(1.15, entArrowHeadW * 0.44);
@@ -788,15 +911,14 @@ export function buildMazePrintModel(cfg = {}) {
       const extTabDepth = Math.max(5.4, Math.min(6.8, extTabW * 0.72));
       const extTabX0 = Math.max(-W * 0.5, extCx - extTabW * 0.5);
       const extTabX1 = Math.min(W * 0.5, extCx + extTabW * 0.5);
-      earTabPolys.push(
-        makeRoundedRectPoly(extTabX0, D * 0.5 - T_out - 0.6, extTabX1, D * 0.5 + extTabDepth, Math.min(2.6, extTabW * 0.35), 6)
-      );
+      northTabPoly = makeRoundedRectPoly(extTabX0, D * 0.5 - T_out - 0.6, extTabX1, D * 0.5 + extTabDepth, Math.min(2.6, extTabW * 0.35), 6);
+      earTabPolys.push(northTabPoly);
       const extArrowLen = Math.min(extTabDepth - 1.5, 4.3);
       const extArrowHeadW = Math.max(2.5, Math.min(extTabW - 1.8, extDoorW * 0.80, 4.4));
       const extArrowShaftW = Math.max(1.15, extArrowHeadW * 0.44);
-      rawMarkerPolys.push(
-        makeBlockArrowPoly(extCx, D * 0.5 + extTabDepth * 0.52, extArrowLen, extArrowHeadW, extArrowShaftW, Math.PI * 0.5)
-      );
+      const extArrow = makeBlockArrowPoly(extCx, D * 0.5 + extTabDepth * 0.52, extArrowLen, extArrowHeadW, extArrowShaftW, Math.PI * 0.5);
+      if (twoSided) bottomExitArrowPoly = extArrow;
+      else rawMarkerPolys.push(extArrow);
     }
   } else {
     // Polar / Circular maze
@@ -854,14 +976,14 @@ export function buildMazePrintModel(cfg = {}) {
 
     const interiorWalls = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
     let combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWalls);
-    // Polar outer_exit + captiveBall: fill non-goal hub solid so no hollow unreachable dead pocket exists!
-    const excludedHubPaths = (captiveBall && graph.hubExcludedFromBall)
-      ? toClipperPaths([makeCirclePoly(0, 0, graph.hubRadiusMm + T * 0.5, 64)])
+    const hubCirclePaths = toClipperPaths([makeCirclePoly(0, 0, graph.hubRadiusMm + T * 0.5, 64)]);
+    // Polar outer_exit + captiveBall (or Side A of 2-sided): fill non-goal hub solid!
+    const excludedHubPaths = (twoSided ? graph.hubExcludedA : (captiveBall && graph.hubExcludedFromBall))
+      ? hubCirclePaths
       : null;
     if (excludedHubPaths) {
       combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, combinedWalls, excludedHubPaths);
     }
-    // Captive ball: keep the outer perimeter closed so the ball can never roll out of the maze
     wallPaths = captiveBall
       ? combinedWalls
       : clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
@@ -875,14 +997,44 @@ export function buildMazePrintModel(cfg = {}) {
       );
     }
 
+    if (twoSided && graph.arcWallsB && graph.spokeWallsB) {
+      const wallPolysB = [];
+      for (let i = 0; i < graph.arcWallsB.length; i++) {
+        const a = graph.arcWallsB[i];
+        wallPolysB.push(...makeArcWallPolys(a.r, a.theta0, a.theta1, a.thickness, roundJoins));
+      }
+      for (let i = 0; i < graph.spokeWallsB.length; i++) {
+        const s = graph.spokeWallsB[i];
+        wallPolysB.push(
+          makeThickSegmentPoly(
+            s.r0 * Math.cos(s.theta),
+            s.r0 * Math.sin(s.theta),
+            s.r1 * Math.cos(s.theta),
+            s.r1 * Math.sin(s.theta),
+            s.thickness,
+            roundJoins,
+            8
+          )
+        );
+      }
+      const interiorWallsB = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolysB));
+      wallPathsB = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWallsB);
+      playableAreaPathsB = toClipperPaths([innerPoly]);
+      if (graph.hubExcludedB) {
+        wallPathsB = clipperExecutePaths(CL.ClipType.ctUnion, wallPathsB, hubCirclePaths);
+        playableAreaPathsB = clipperExecutePaths(CL.ClipType.ctDifference, playableAreaPathsB, hubCirclePaths);
+      } else if (graph.goalMode === 'center_star') {
+        chamberMaskPaths = hubCirclePaths;
+      }
+    }
+
     // Centered external Entrance porch tab & radially inward block arrow aligned dead-center with the polar entrance opening
     const entDoorW = graph.entranceDoorway.widthMm;
     const entAng = graph.entranceDoorway.theta;
     const pTabW = Math.max(5.8, Math.min(10.5, entDoorW + Math.min(T_out * 1.6, 2.8)));
     const pTabDepth = Math.max(5.4, Math.min(6.8, pTabW * 0.72));
-    earTabPolys.push(
-      makeRotatedRoundedTabPoly(R_in - 0.6, R_out + pTabDepth, pTabW, entAng, Math.min(2.6, pTabW * 0.35))
-    );
+    southTabPoly = makeRotatedRoundedTabPoly(R_in - 0.6, R_out + pTabDepth, pTabW, entAng, Math.min(2.6, pTabW * 0.35));
+    earTabPolys.push(southTabPoly);
     const pArrowLen = Math.min(pTabDepth - 1.5, 4.3);
     const pArrowHeadW = Math.max(2.5, Math.min(pTabW - 1.8, entDoorW * 0.80, 4.4));
     const pArrowShaftW = Math.max(1.15, pArrowHeadW * 0.44);
@@ -893,13 +1045,12 @@ export function buildMazePrintModel(cfg = {}) {
 
     if (graph.exitDoorway) {
       const extAng = graph.exitDoorway.theta;
-      earTabPolys.push(
-        makeRotatedRoundedTabPoly(R_in - 0.6, R_out + pTabDepth, pTabW, extAng, Math.min(2.6, pTabW * 0.35))
-      );
+      northTabPoly = makeRotatedRoundedTabPoly(R_in - 0.6, R_out + pTabDepth, pTabW, extAng, Math.min(2.6, pTabW * 0.35));
+      earTabPolys.push(northTabPoly);
       const extMarkR = R_out + pTabDepth * 0.52;
-      rawMarkerPolys.push(
-        makeBlockArrowPoly(extMarkR * Math.cos(extAng), extMarkR * Math.sin(extAng), pArrowLen, pArrowHeadW, pArrowShaftW, extAng)
-      );
+      const extArrow = makeBlockArrowPoly(extMarkR * Math.cos(extAng), extMarkR * Math.sin(extAng), pArrowLen, pArrowHeadW, pArrowShaftW, extAng);
+      if (twoSided) bottomExitArrowPoly = extArrow;
+      else rawMarkerPolys.push(extArrow);
     }
   }
 
@@ -908,8 +1059,8 @@ export function buildMazePrintModel(cfg = {}) {
     basePaths = clipperExecutePaths(CL.ClipType.ctUnion, basePaths, toClipperPaths(earTabPolys));
   }
 
-  // Central Star Sanctuary marker (clipped strictly clear of chamber walls!)
-  if (graph.goalMode === 'center_star' && graph.chamberCenter) {
+  // Central Star Sanctuary marker (Side A only in 1-sided mode; 2-sided mode uses Side B's carved Star Window)
+  if (!twoSided && graph.goalMode === 'center_star' && graph.chamberCenter) {
     const sCham = Math.min(graph.chamberWidthMm, graph.chamberDepthMm);
     const rStarOuter = Math.max(1.8, sCham * 0.36);
     const rStarInner = rStarOuter * 0.43;
@@ -928,20 +1079,29 @@ export function buildMazePrintModel(cfg = {}) {
 
   // Optional Hanging / Tether Eyelet
   const loopSpec = computeHangingLoopSpec(graph, cfg.hangingLoop);
+  let loopRingPaths = [];
   if (loopSpec) {
     const loopOuter = toClipperPaths([makeCirclePoly(loopSpec.cx, loopSpec.cy, loopSpec.outerR, 40)]);
     const loopHole = toClipperPaths([makeCirclePoly(loopSpec.cx, loopSpec.cy, loopSpec.holeR, 32)]);
     const loopRing = clipperExecutePaths(CL.ClipType.ctDifference, loopOuter, loopHole);
+    loopRingPaths = loopRing;
 
     basePaths = clipperExecutePaths(CL.ClipType.ctUnion, basePaths, loopOuter);
     basePaths = clipperExecutePaths(CL.ClipType.ctDifference, basePaths, loopHole);
 
     wallPaths = clipperExecutePaths(CL.ClipType.ctUnion, wallPaths, loopRing);
     wallPaths = clipperExecutePaths(CL.ClipType.ctDifference, wallPaths, loopHole);
+    if (twoSided) {
+      wallPathsB = clipperExecutePaths(CL.ClipType.ctUnion, wallPathsB, loopRing);
+      wallPathsB = clipperExecutePaths(CL.ClipType.ctDifference, wallPathsB, loopHole);
+    }
   }
 
   // Keep walls strictly within basePaths footprint
   wallPaths = clipperExecutePaths(CL.ClipType.ctIntersection, wallPaths, basePaths);
+  if (twoSided) {
+    wallPathsB = clipperExecutePaths(CL.ClipType.ctIntersection, wallPathsB, basePaths);
+  }
 
   // Markers stay strictly clear of walls (0.25mm clearance) and inside basePaths
   let markerPaths = [];
@@ -953,13 +1113,13 @@ export function buildMazePrintModel(cfg = {}) {
   }
 
   // Extrude watertight 3D geometries (0.06mm sink eliminates coplanar Z-fighting & guarantees solid slicing)
-  const baseH = Math.max(1.0, Number(cfg.baseHeightMm) || 2.0);
+  const baseH = Math.max(twoSided ? 1.2 : 1.0, Number(cfg.baseHeightMm) || 2.0);
   const rawWallH = Math.max(1.5, Number(cfg.wallHeightMm) || 4.0);
   const maxChannelMm = shape === 'polar'
     ? Math.max(graph.channelWidthMm, graph.channelW_r)
     : Math.max(graph.channelWidthMm, graph.channelW_x, graph.channelW_y);
   const ballMetrics = captiveBall
-    ? computeCaptiveBallMetrics(graph.channelWidthMm, maxChannelMm, rawWallH, cfg)
+    ? computeCaptiveBallMetrics(graph.channelWidthMm, maxChannelMm, rawWallH, { ...cfg, twoSided })
     : null;
   const wallH = ballMetrics ? ballMetrics.effectiveWallHeightMm : rawWallH;
   const markerRaise = Math.min(
@@ -967,6 +1127,144 @@ export function buildMazePrintModel(cfg = {}) {
     Math.max(0.4, wallH - 0.35)
   );
   const sink = 0.06;
+
+  if (twoSided && ballMetrics) {
+    const plateH = baseH;
+    const midBot = wallH;
+    const midTop = wallH + plateH;
+    const totalH = 2 * wallH + plateH;
+    const K = 5;
+    const step = ballMetrics.lipOverhangMm / K;
+    const zOverlap = 0.03;
+
+    const portalHolePaths = toClipperPaths(
+      (graph.portalCells || []).map((p) => makeCirclePoly(p.x, p.y, ballMetrics.portalHoleDiameterMm * 0.5, 36))
+    );
+    const middlePlatePaths = portalHolePaths.length
+      ? clipperExecutePaths(CL.ClipType.ctDifference, basePaths, portalHolePaths)
+      : basePaths;
+
+    const baseGeos = [extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, middlePlatePaths), midBot, midTop)];
+    if (southTabPoly) {
+      baseGeos.push(
+        extrudePolyTreeToGeometry(
+          clipperExecuteTree(CL.ClipType.ctUnion, toClipperPaths([southTabPoly])),
+          0,
+          midBot + sink
+        )
+      );
+    }
+    let bottomArrowMarkerPaths = [];
+    if (northTabPoly) {
+      const nTabPaths = toClipperPaths([northTabPoly]);
+      if (bottomExitArrowPoly) {
+        bottomArrowMarkerPaths = toClipperPaths([bottomExitArrowPoly]);
+        const debossedBot = clipperExecutePaths(CL.ClipType.ctDifference, nTabPaths, bottomArrowMarkerPaths);
+        baseGeos.push(extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, debossedBot), 0, 0.84));
+        baseGeos.push(extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, nTabPaths), 0.80, midBot + sink));
+      } else {
+        baseGeos.push(extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, nTabPaths), 0, midBot + sink));
+      }
+    }
+    const baseGeo = concatNonIndexedGeometries(baseGeos);
+
+    const markerGeos = [];
+    if (markerPaths.length) {
+      const mTopGeo = extrudePolyTreeToGeometry(
+        clipperExecuteTree(CL.ClipType.ctUnion, markerPaths),
+        midTop - sink,
+        midTop + markerRaise
+      );
+      if (mTopGeo) markerGeos.push(mTopGeo);
+    }
+    if (bottomArrowMarkerPaths.length) {
+      const mBotGeo = extrudePolyTreeToGeometry(
+        clipperExecuteTree(CL.ClipType.ctUnion, bottomArrowMarkerPaths),
+        0.80 - sink,
+        1.30
+      );
+      if (mBotGeo) markerGeos.push(mBotGeo);
+    }
+    const markerGeo = concatNonIndexedGeometries(markerGeos);
+
+    const corridorPathsA = clipperExecutePaths(CL.ClipType.ctDifference, playableAreaPaths, wallPaths);
+    const corridorPathsB = clipperExecutePaths(CL.ClipType.ctDifference, playableAreaPathsB, wallPathsB);
+
+    const wallBGeo = buildSideBWallAndLipGeo({
+      wallPathsB,
+      corridorPathsB,
+      wallH,
+      ballMetrics,
+      chamberMaskPaths,
+      chamberCenter: graph.chamberCenter,
+      chamberWidthMm: graph.chamberWidthMm,
+      chamberDepthMm: graph.chamberDepthMm,
+      chamberDoorPos: graph.chamberDoorPos,
+      goalMode: graph.goalMode
+    });
+
+    const lipStartZA = midTop + ballMetrics.lipStartOffsetMm;
+    const wallTopZ = totalH;
+    const wallTreeA = clipperExecuteTree(CL.ClipType.ctUnion, wallPaths);
+    const tierGeosA = [extrudePolyTreeToGeometry(wallTreeA, midTop - sink, lipStartZA + step)];
+    for (let k = 1; k <= K; k++) {
+      const band = step * k;
+      const openSlot = clipperOffsetPaths(corridorPathsA, -band, CL.JoinType.jtRound);
+      const lipBand = clipperExecutePaths(CL.ClipType.ctDifference, corridorPathsA, openSlot);
+      const tierPaths = clipperExecutePaths(CL.ClipType.ctUnion, wallPaths, lipBand);
+      const tierTree = clipperExecuteTree(CL.ClipType.ctUnion, tierPaths);
+      const zBot = lipStartZA + step * k - zOverlap;
+      const zTop = k < K ? lipStartZA + step * (k + 1) : Math.max(wallTopZ, lipStartZA + step * K + 0.4);
+      const tGeo = extrudePolyTreeToGeometry(tierTree, zBot, zTop);
+      if (tGeo) tierGeosA.push(tGeo);
+    }
+    const wallAGeo = concatNonIndexedGeometries(tierGeosA);
+
+    const wallGeo = concatNonIndexedGeometries([wallBGeo, wallAGeo]);
+    const ballGeo = buildCaptiveBallGeometry(graph.ballStartPos.x, graph.ballStartPos.y, midTop, ballMetrics);
+
+    let triCount = 0;
+    for (const g of [baseGeo, markerGeo, wallGeo, ballGeo]) {
+      if (g) triCount += g.attributes.position.count / 3;
+    }
+
+    const solY_A = midTop + ballMetrics.lipStartOffsetMm * 0.55;
+    const solY_B = midBot - ballMetrics.lipStartOffsetMm * 0.55;
+    const solutionPoints3D = graph.solutionWaypointsMm.map(
+      (p) => new THREE.Vector3(p.x, p.side === 'B' ? solY_B : solY_A, -p.y)
+    );
+
+    return {
+      graph,
+      baseGeo,
+      markerGeo,
+      wallGeo,
+      ballGeo,
+      ballMetrics,
+      solutionPoints3D,
+      stats: {
+        widthMm: graph.widthMm,
+        depthMm: graph.depthMm,
+        baseTopMm: midTop,
+        midPlateBotMm: midBot,
+        midPlateTopMm: midTop,
+        markerTopMm: midTop + markerRaise,
+        wallTopMm: totalH,
+        totalHeightMm: totalH,
+        effectiveWallHeightMm: wallH,
+        wallRaisedForBall: Boolean(wallH > rawWallH + 0.01),
+        channelWidthMm: graph.channelWidthMm,
+        captiveBall: true,
+        twoSided: true,
+        portalCount: (graph.portalCells || []).length,
+        solutionFlips: graph.solutionFlips || 0,
+        solutionSteps: graph.solutionSteps,
+        triangles: Math.round(triCount),
+        colsOrRings: shape === 'polar' ? `${graph.rings} rings` : `${graph.cols}×${graph.rows}`,
+        islandCount: extractIslandsFromPolyTree(clipperExecuteTree(CL.ClipType.ctUnion, middlePlatePaths)).length
+      }
+    };
+  }
 
   const baseTree = clipperExecuteTree(CL.ClipType.ctUnion, basePaths);
   const wallTree = wallPaths.length ? clipperExecuteTree(CL.ClipType.ctUnion, wallPaths) : null;
@@ -1071,6 +1369,102 @@ function countSolidIslands(paths, minAreaMm2 = 0.2) {
   return count;
 }
 
+function pointInClipperPolygon(px, py, contour) {
+  let inside = false;
+  for (let i = 0, j = contour.length - 1; i < contour.length; j = i++) {
+    const xi = contour[i].X / CLIPPER_SCALE;
+    const yi = contour[i].Y / CLIPPER_SCALE;
+    const xj = contour[j].X / CLIPPER_SCALE;
+    const yj = contour[j].Y / CLIPPER_SCALE;
+    const intersect = ((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function extractLargeIslands(paths, minAreaMm2 = 0.2) {
+  const CL = window.ClipperLib;
+  if (!CL || !paths || !paths.length) return [];
+  const tree = clipperExecuteTree(CL.ClipType.ctUnion, paths);
+  const islands = [];
+  function visit(node) {
+    const contour = node.Contour();
+    const childs = node.Childs();
+    if (contour && contour.length >= 3) {
+      const area = Math.abs(CL.Clipper.Area(contour)) / (CLIPPER_SCALE * CLIPPER_SCALE);
+      if (area > minAreaMm2) {
+        const holes = [];
+        for (let i = 0; i < childs.length; i++) {
+          const hc = childs[i].Contour();
+          if (hc && hc.length >= 3) holes.push(hc);
+        }
+        islands.push({ outer: contour, holes });
+      }
+    }
+    for (let i = 0; i < childs.length; i++) {
+      const nested = childs[i].Childs();
+      for (let j = 0; j < nested.length; j++) visit(nested[j]);
+    }
+  }
+  const top = tree.Childs();
+  for (let i = 0; i < top.length; i++) visit(top[i]);
+  return islands;
+}
+
+function findIslandAtPoint(islands, x, y) {
+  for (let i = 0; i < islands.length; i++) {
+    const isl = islands[i];
+    if (!pointInClipperPolygon(x, y, isl.outer)) continue;
+    let inHole = false;
+    for (let h = 0; h < isl.holes.length; h++) {
+      if (pointInClipperPolygon(x, y, isl.holes[h])) { inHole = true; break; }
+    }
+    if (!inHole) return i;
+  }
+  return -1;
+}
+
+function countTwoLayerConnectedComponents(pathsA, pathsB, portalCells) {
+  const islA = extractLargeIslands(pathsA);
+  const islB = extractLargeIslands(pathsB);
+  const nA = islA.length;
+  const total = nA + islB.length;
+  if (total === 0) return 0;
+
+  const parent = new Int32Array(total);
+  for (let i = 0; i < total; i++) parent[i] = i;
+  const find = (x) => {
+    while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+    return x;
+  };
+  const union = (a, b) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
+  };
+
+  for (let i = 0; i < portalCells.length; i++) {
+    const p = portalCells[i];
+    const ia = findIslandAtPoint(islA, p.x, p.y);
+    const ib = findIslandAtPoint(islB, p.x, p.y);
+    if (ia >= 0 && ib >= 0) union(ia, nA + ib);
+  }
+
+  const roots = new Set();
+  for (let i = 0; i < total; i++) roots.add(find(i));
+  return roots.size;
+}
+
+function totalPathsAreaMm2(paths) {
+  const CL = window.ClipperLib;
+  if (!CL || !paths || !paths.length) return 0;
+  let total = 0;
+  for (let i = 0; i < paths.length; i++) {
+    total += CL.Clipper.Area(paths[i]) / (CLIPPER_SCALE * CLIPPER_SCALE);
+  }
+  return Math.abs(total);
+}
+
 export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
   const CL = window.ClipperLib;
   if (!CL || !mazeModel || !mazeModel.graph) {
@@ -1080,7 +1474,99 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
   const T = graph.wallThicknessMm;
   const T_out = T + graph.outerWallExtraMm;
   const roundJoins = cfg.wallJoin !== 'square';
-  const captiveBall = Boolean(cfg.captiveBall && mazeModel.ballMetrics);
+  const twoSided = Boolean(graph.twoSided);
+  const captiveBall = Boolean((cfg.captiveBall || twoSided) && mazeModel.ballMetrics);
+
+  if (twoSided) {
+    let playableA = [];
+    let playableB = [];
+    let wallA = [];
+    let wallB = [];
+    let chamberMaskPaths = [];
+
+    if (graph.shape === 'rect') {
+      const W = graph.widthMm;
+      const D = graph.depthMm;
+      playableA = toClipperPaths([makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out)]);
+      playableB = playableA;
+      wallA = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(graph.wallSegments.map((s) => makeThickSegmentPoly(s.x0, s.y0, s.x1, s.y1, s.thickness, roundJoins, 8))));
+      wallB = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths((graph.wallSegmentsB || []).map((s) => makeThickSegmentPoly(s.x0, s.y0, s.x1, s.y1, s.thickness, roundJoins, 8))));
+      if (graph.goalMode === 'center_star' && graph.chamberBounds) {
+        const cb = graph.chamberBounds;
+        chamberMaskPaths = toClipperPaths([makeRectPoly(cb.xMin, cb.yMin, cb.xMax, cb.yMax)]);
+      }
+    } else {
+      const basePlay = toClipperPaths([makeCirclePoly(0, 0, graph.innerRadiusMm, 112)]);
+      const hubCircle = toClipperPaths([makeCirclePoly(0, 0, graph.hubRadiusMm + T * 0.5, 64)]);
+      const toPolarWallPaths = (arcs, spokes) => {
+        const polys = [];
+        for (const a of arcs || []) polys.push(...makeArcWallPolys(a.r, a.theta0, a.theta1, a.thickness, roundJoins));
+        for (const s of spokes || []) polys.push(makeThickSegmentPoly(s.r0 * Math.cos(s.theta), s.r0 * Math.sin(s.theta), s.r1 * Math.cos(s.theta), s.r1 * Math.sin(s.theta), s.thickness, roundJoins, 8));
+        return clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(polys));
+      };
+      wallA = toPolarWallPaths(graph.arcWalls, graph.spokeWalls);
+      wallB = toPolarWallPaths(graph.arcWallsB, graph.spokeWallsB);
+      playableA = basePlay;
+      playableB = basePlay;
+      if (graph.hubExcludedA) {
+        wallA = clipperExecutePaths(CL.ClipType.ctUnion, wallA, hubCircle);
+        playableA = clipperExecutePaths(CL.ClipType.ctDifference, playableA, hubCircle);
+      }
+      if (graph.hubExcludedB) {
+        wallB = clipperExecutePaths(CL.ClipType.ctUnion, wallB, hubCircle);
+        playableB = clipperExecutePaths(CL.ClipType.ctDifference, playableB, hubCircle);
+      } else if (graph.goalMode === 'center_star') {
+        chamberMaskPaths = hubCircle;
+      }
+    }
+
+    const corrA = clipperExecutePaths(CL.ClipType.ctDifference, playableA, wallA);
+    const corrB = clipperExecutePaths(CL.ClipType.ctDifference, playableB, wallB);
+    const bm = mazeModel.ballMetrics;
+    const slotA = clipperOffsetPaths(corrA, -bm.lipOverhangMm, CL.JoinType.jtRound);
+    const slotB = computeSideBOpenSlot(
+      corrB, bm.lipOverhangMm, 5, 5, bm.lipOverhangMm / 5, bm,
+      chamberMaskPaths, graph.chamberCenter, graph.chamberWidthMm, graph.chamberDepthMm, graph.chamberDoorPos, graph.goalMode
+    );
+    const ballA = clipperOffsetPaths(corrA, -(bm.ballRadiusMm + 0.10), CL.JoinType.jtRound);
+    const ballB = clipperOffsetPaths(corrB, -(bm.ballRadiusMm + 0.10), CL.JoinType.jtRound);
+    const styR = stylusModel.metrics.tipDiameterMm * 0.5 + 0.08;
+    const styA = clipperOffsetPaths(slotA, -styR, CL.JoinType.jtRound);
+    const styB = clipperOffsetPaths(slotB, -styR, CL.JoinType.jtRound);
+    const portals = graph.portalCells || [];
+
+    const portalHolePaths = toClipperPaths(
+      portals.map((p) => makeCirclePoly(p.x, p.y, bm.portalHoleDiameterMm * 0.5, 32))
+    );
+    const outsideA = totalPathsAreaMm2(clipperExecutePaths(CL.ClipType.ctDifference, portalHolePaths, corrA));
+    const outsideB = totalPathsAreaMm2(clipperExecutePaths(CL.ClipType.ctDifference, portalHolePaths, corrB));
+    const portalsInsideCorridorsOk =
+      portals.length >= 1 &&
+      outsideA < 0.05 &&
+      outsideB < 0.05 &&
+      bm.portalHoleDiameterMm >= bm.ballDiameterMm + 0.65;
+
+    const corridorIslands = countTwoLayerConnectedComponents(corrA, corrB, portals);
+    const slotIslands = countTwoLayerConnectedComponents(slotA, slotB, portals);
+    const ballPassableIslands = countTwoLayerConnectedComponents(ballA, ballB, portals);
+    const stylusPassableIslands = countTwoLayerConnectedComponents(styA, styB, portals);
+
+    const ok =
+      portalsInsideCorridorsOk &&
+      corridorIslands === 1 &&
+      slotIslands === 1 &&
+      ballPassableIslands === 1 &&
+      stylusPassableIslands === 1;
+
+    return {
+      corridorIslands,
+      slotIslands,
+      ballPassableIslands,
+      stylusPassableIslands,
+      portalsInsideCorridorsOk,
+      ok
+    };
+  }
 
   let playablePaths = [];
   let wallPaths = [];
