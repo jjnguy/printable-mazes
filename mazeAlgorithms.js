@@ -48,41 +48,6 @@ function shuffleInPlace(arr, rng) {
   return arr;
 }
 
-class UnionFind {
-  constructor(n) {
-    this.parent = new Int32Array(n);
-    this.rank = new Uint8Array(n);
-    for (let i = 0; i < n; i++) this.parent[i] = i;
-  }
-
-  find(x) {
-    let root = x;
-    while (this.parent[root] !== root) root = this.parent[root];
-    let cur = x;
-    while (cur !== root) {
-      const next = this.parent[cur];
-      this.parent[cur] = root;
-      cur = next;
-    }
-    return root;
-  }
-
-  union(a, b) {
-    const ra = this.find(a);
-    const rb = this.find(b);
-    if (ra === rb) return false;
-    if (this.rank[ra] > this.rank[rb]) {
-      this.parent[rb] = ra;
-    } else if (this.rank[ra] < this.rank[rb]) {
-      this.parent[ra] = rb;
-    } else {
-      this.parent[rb] = ra;
-      this.rank[ra]++;
-    }
-    return true;
-  }
-}
-
 function edgeKey(a, b) {
   return a < b ? `${a}_${b}` : `${b}_${a}`;
 }
@@ -150,131 +115,184 @@ function countUnreachableCells(nodeCount, fullAdj, openSet, startNode, playableS
 }
 
 /**
- * Generates a spanning tree over an arbitrary subset of nodes using one of 4 algorithms.
- * `allNodes`: array of active node IDs.
- * `adjList`: Map/Array mapping nodeId -> array of neighbor nodeIds (restricted to active nodes).
- * `startNode`: starting node ID (must be in `allNodes`).
+ * Eliminates tiny 1- and 2-cell dead-end stubs by grafting them onto adjacent dead-end tips.
+ * Preserves the exact spanning-tree invariant (zero cycles, zero disconnects).
+ */
+function graftShortStubs(activeSet, adjList, openSet, startNode, rng) {
+  const activeNodes = Array.from(activeSet);
+  if (activeNodes.length <= 4) return;
+
+  const openNbrs = new Map();
+  for (let i = 0; i < activeNodes.length; i++) {
+    openNbrs.set(activeNodes[i], new Set());
+  }
+  for (let i = 0; i < activeNodes.length; i++) {
+    const u = activeNodes[i];
+    const nbrs = adjList[u];
+    for (let j = 0; j < nbrs.length; j++) {
+      const v = nbrs[j];
+      if (u < v && activeSet.has(v) && openSet.has(edgeKey(u, v))) {
+        openNbrs.get(u).add(v);
+        openNbrs.get(v).add(u);
+      }
+    }
+  }
+
+  const getOnlyNbr = (u) => openNbrs.get(u).values().next().value;
+  const getOtherNbr = (u, exclude) => {
+    for (const v of openNbrs.get(u)) {
+      if (v !== exclude) return v;
+    }
+    return -1;
+  };
+
+  for (let pass = 0; pass < 4; pass++) {
+    let grafted = false;
+    shuffleInPlace(activeNodes, rng);
+
+    for (let i = 0; i < activeNodes.length; i++) {
+      const u0 = activeNodes[i];
+      if (u0 === startNode) continue;
+      const n0 = openNbrs.get(u0);
+      if (!n0 || n0.size !== 1) continue;
+
+      const p1 = getOnlyNbr(u0);
+      const n1 = openNbrs.get(p1);
+      if (!n1) continue;
+
+      let mid = -1;
+      let base = u0;
+      let parent = p1;
+
+      if (n1.size >= 3) {
+        // 1-cell stub: u0 - p1 (branch)
+        mid = -1;
+        base = u0;
+        parent = p1;
+      } else if (p1 !== startNode && n1.size === 2) {
+        const p2 = getOtherNbr(p1, u0);
+        const n2 = openNbrs.get(p2);
+        if (!n2 || n2.size < 3) continue;
+        // 2-cell stub: u0 - p1 - p2 (branch)
+        mid = p1;
+        base = p1;
+        parent = p2;
+      } else {
+        continue;
+      }
+
+      const nbrs = adjList[u0];
+      const candidates = [];
+      for (let j = 0; j < nbrs.length; j++) {
+        const w = nbrs[j];
+        if (w === mid || w === parent || !activeSet.has(w)) continue;
+        if (openSet.has(edgeKey(u0, w))) continue;
+        const nw = openNbrs.get(w);
+        if (nw && nw.size === 1) candidates.push(w);
+      }
+      if (candidates.length === 0) continue;
+
+      const w = candidates[Math.floor(rng() * candidates.length)];
+      openSet.delete(edgeKey(base, parent));
+      openNbrs.get(base).delete(parent);
+      openNbrs.get(parent).delete(base);
+
+      openSet.add(edgeKey(u0, w));
+      openNbrs.get(u0).add(w);
+      openNbrs.get(w).add(u0);
+      grafted = true;
+    }
+
+    if (!grafted) break;
+  }
+}
+
+/**
+ * Generates a spanning tree over an arbitrary subset of nodes using a controlled
+ * multi-tendril winding backtracker with anti-stub scoring and short-stub grafting.
  * Returns Set of open passage edge keys (`edgeKey(u, v)`).
  */
-function buildSpanningTree(activeSet, adjList, startNode, algorithm, rng) {
+function buildSpanningTree(activeSet, adjList, startNode, rng) {
   const openSet = new Set();
   const activeNodes = Array.from(activeSet);
   if (activeNodes.length <= 1) return openSet;
 
-  const alg = ['backtracker', 'kruskal', 'prim', 'hunt_kill'].includes(algorithm)
-    ? algorithm
-    : 'backtracker';
-
-  if (alg === 'backtracker') {
-    const visited = new Set([startNode]);
-    const stack = [startNode];
-    while (stack.length > 0) {
-      const cur = stack[stack.length - 1];
-      const nbrs = adjList[cur];
-      const unvisited = [];
-      for (let i = 0; i < nbrs.length; i++) {
-        const nb = nbrs[i];
-        if (!visited.has(nb)) unvisited.push(nb);
-      }
-      if (unvisited.length > 0) {
-        const next = unvisited[Math.floor(rng() * unvisited.length)];
-        openSet.add(edgeKey(cur, next));
-        visited.add(next);
-        stack.push(next);
-      } else {
-        stack.pop();
-      }
-    }
-    ensureFullConnectivity(activeSet, adjList, openSet, startNode);
-    return openSet;
-  }
-
-  if (alg === 'kruskal') {
-    const idToIdx = new Map();
-    for (let i = 0; i < activeNodes.length; i++) idToIdx.set(activeNodes[i], i);
-    const edges = [];
-    for (let i = 0; i < activeNodes.length; i++) {
-      const u = activeNodes[i];
-      const nbrs = adjList[u];
-      for (let j = 0; j < nbrs.length; j++) {
-        const v = nbrs[j];
-        if (u < v) edges.push([u, v]);
-      }
-    }
-    shuffleInPlace(edges, rng);
-    const uf = new UnionFind(activeNodes.length);
-    for (let i = 0; i < edges.length; i++) {
-      const [u, v] = edges[i];
-      if (uf.union(idToIdx.get(u), idToIdx.get(v))) {
-        openSet.add(edgeKey(u, v));
-      }
-    }
-    ensureFullConnectivity(activeSet, adjList, openSet, startNode);
-    return openSet;
-  }
-
-  if (alg === 'prim') {
-    const visited = new Set([startNode]);
-    const frontier = [];
-    const pushFrontier = (u) => {
-      const nbrs = adjList[u];
-      for (let i = 0; i < nbrs.length; i++) {
-        const v = nbrs[i];
-        if (!visited.has(v)) frontier.push([u, v]);
-      }
-    };
-    pushFrontier(startNode);
-    while (frontier.length > 0) {
-      const idx = Math.floor(rng() * frontier.length);
-      const [u, v] = frontier[idx];
-      frontier[idx] = frontier[frontier.length - 1];
-      frontier.pop();
-      if (visited.has(v)) continue;
-      visited.add(v);
-      openSet.add(edgeKey(u, v));
-      pushFrontier(v);
-    }
-    ensureFullConnectivity(activeSet, adjList, openSet, startNode);
-    return openSet;
-  }
-
-  // 'hunt_kill'
   const visited = new Set([startNode]);
-  let cur = startNode;
-  while (visited.size < activeNodes.length) {
+  const stack = [startNode];
+  let runLen = 0;
+  const switchInterval = Math.max(8, Math.round(Math.sqrt(activeNodes.length) * 1.45));
+
+  const countUnvisitedNbrs = (u, extraExclude = -1) => {
+    const nbrs = adjList[u];
+    let count = 0;
+    for (let i = 0; i < nbrs.length; i++) {
+      const nb = nbrs[i];
+      if (nb !== extraExclude && activeSet.has(nb) && !visited.has(nb)) count++;
+    }
+    return count;
+  };
+
+  while (stack.length > 0) {
+    if (activeNodes.length >= 24 && runLen >= switchInterval && stack.length >= 4) {
+      const maxIdx = Math.floor(stack.length * 0.65);
+      const branchable = [];
+      for (let i = 0; i <= maxIdx; i++) {
+        if (countUnvisitedNbrs(stack[i]) > 0) branchable.push(i);
+      }
+      if (branchable.length > 0) {
+        const pickIdx = branchable[Math.floor(rng() * branchable.length)];
+        const [branched] = stack.splice(pickIdx, 1);
+        stack.push(branched);
+        runLen = 0;
+      }
+    }
+
+    const cur = stack[stack.length - 1];
     const nbrs = adjList[cur];
     const unvisited = [];
     for (let i = 0; i < nbrs.length; i++) {
       const nb = nbrs[i];
-      if (!visited.has(nb)) unvisited.push(nb);
+      if (activeSet.has(nb) && !visited.has(nb)) unvisited.push(nb);
     }
+
     if (unvisited.length > 0) {
-      const next = unvisited[Math.floor(rng() * unvisited.length)];
-      openSet.add(edgeKey(cur, next));
-      visited.add(next);
-      cur = next;
-    } else {
-      let found = false;
-      for (let i = 0; i < activeNodes.length; i++) {
-        const cand = activeNodes[i];
-        if (visited.has(cand)) continue;
-        const cNbrs = adjList[cand];
-        const visNbrs = [];
-        for (let j = 0; j < cNbrs.length; j++) {
-          if (visited.has(cNbrs[j])) visNbrs.push(cNbrs[j]);
-        }
-        if (visNbrs.length > 0) {
-          const link = visNbrs[Math.floor(rng() * visNbrs.length)];
-          openSet.add(edgeKey(cand, link));
-          visited.add(cand);
-          cur = cand;
-          found = true;
-          break;
+      let next = unvisited[0];
+      if (unvisited.length > 1) {
+        let bestScore = -Infinity;
+        for (let i = 0; i < unvisited.length; i++) {
+          const nb = unvisited[i];
+          const unvisDeg = countUnvisitedNbrs(nb, cur);
+          let strandsOther = false;
+          for (let j = 0; j < unvisited.length; j++) {
+            if (j === i) continue;
+            if (countUnvisitedNbrs(unvisited[j], nb) === 0) {
+              strandsOther = true;
+              break;
+            }
+          }
+          const score =
+            10 +
+            (unvisDeg === 0 ? -5 : ((unvisDeg === 1 || unvisDeg === 2) ? 3.0 : 0)) +
+            (strandsOther ? -2.5 : 0) +
+            rng() * 3.2;
+          if (score > bestScore) {
+            bestScore = score;
+            next = nb;
+          }
         }
       }
-      if (!found) break;
+      openSet.add(edgeKey(cur, next));
+      visited.add(next);
+      stack.push(next);
+      runLen++;
+    } else {
+      stack.pop();
+      runLen = 0;
     }
   }
+
+  ensureFullConnectivity(activeSet, adjList, openSet, startNode);
+  graftShortStubs(activeSet, adjList, openSet, startNode, rng);
   ensureFullConnectivity(activeSet, adjList, openSet, startNode);
   return openSet;
 }
@@ -646,7 +664,6 @@ function buildTwoSidedCoupledMaze({
   getSeedsA,
   getSeedsB,
   portalCount,
-  algorithm,
   braidPct,
   rng,
   allowFiveFlips = true
@@ -732,8 +749,8 @@ function buildTwoSidedCoupledMaze({
 
   // For F = 1, build base spanning trees first so we can place the single portal maximally far from BOTH endpoints!
   if (chosenF === 1) {
-    const tmpA = buildSpanningTree(regionsA[0], filterAdjToRegion(regionsA[0], activeAdjA, nodeCount), startIdA, algorithm, rng);
-    const tmpB = buildSpanningTree(regionsB[0], filterAdjToRegion(regionsB[0], activeAdjB, nodeCount), goalApproachIdB, algorithm, rng);
+    const tmpA = buildSpanningTree(regionsA[0], filterAdjToRegion(regionsA[0], activeAdjA, nodeCount), startIdA, rng);
+    const tmpB = buildSpanningTree(regionsB[0], filterAdjToRegion(regionsB[0], activeAdjB, nodeCount), goalApproachIdB, rng);
     const distA = computeTreeDistances(nodeCount, fullAdj, tmpA, startIdA);
     const distB = computeTreeDistances(nodeCount, fullAdj, tmpB, goalApproachIdB);
 
@@ -817,7 +834,7 @@ function buildTwoSidedCoupledMaze({
     const seed = excludeSet && regSet.has(startIdA)
       ? startIdA
       : (excludeSet && regSet.has(goalApproachIdB) ? goalApproachIdB : regSet.values().next().value);
-    const tree = buildSpanningTree(regSet, regAdj, seed, algorithm, rng);
+    const tree = buildSpanningTree(regSet, regAdj, seed, rng);
     applyBraiding(tree, Array.from(regSet), regAdj, excludeSet || new Set(), braidPct, rng);
     for (const k of tree) destOpenSet.add(k);
   };
@@ -875,9 +892,6 @@ function solveBfs(nodeCount, adjList, openSet, startNode, goalNode) {
 export function generateRectMazeGraph(params = {}) {
   const goalMode = params.goalMode === 'outer_exit' ? 'outer_exit' : 'center_star';
   const entrancePos = params.entrancePos === 'corners' ? 'corners' : 'bottom_center';
-  const algorithm = ['backtracker', 'kruskal', 'prim', 'hunt_kill'].includes(params.algorithm)
-    ? params.algorithm
-    : 'backtracker';
   const braidPct = clamp(Number(params.braidPct) || 0, 0, 35);
   const seed = String(params.seed ?? '1337');
   const twoSided = Boolean(params.twoSided);
@@ -1087,7 +1101,6 @@ export function generateRectMazeGraph(params = {}) {
       getSeedsA,
       getSeedsB,
       portalCount,
-      algorithm,
       braidPct,
       rng,
       allowFiveFlips: true
@@ -1249,7 +1262,6 @@ export function generateRectMazeGraph(params = {}) {
       pitchY,
       goalMode,
       entrancePos,
-      algorithm,
       braidPct,
       seed,
       wallSegments,
@@ -1304,7 +1316,7 @@ export function generateRectMazeGraph(params = {}) {
   }
 
   const rng = createSeededRng(seed);
-  const openSet = buildSpanningTree(activeSet, activeAdj, entranceId, algorithm, rng);
+  const openSet = buildSpanningTree(activeSet, activeAdj, entranceId, rng);
 
   const braidExclude = new Set([entranceId]);
   if (goalMode === 'outer_exit') braidExclude.add(goalId);
@@ -1458,7 +1470,6 @@ export function generateRectMazeGraph(params = {}) {
     pitchY,
     goalMode,
     entrancePos,
-    algorithm,
     braidPct,
     seed,
     wallSegments,
@@ -1480,9 +1491,6 @@ export function generateRectMazeGraph(params = {}) {
  */
 export function generatePolarMazeGraph(params = {}) {
   const goalMode = params.goalMode === 'outer_exit' ? 'outer_exit' : 'center_star';
-  const algorithm = ['backtracker', 'kruskal', 'prim', 'hunt_kill'].includes(params.algorithm)
-    ? params.algorithm
-    : 'backtracker';
   const braidPct = clamp(Number(params.braidPct) || 0, 0, 35);
   const seed = String(params.seed ?? '1337');
   // Captive ball & 2-sided modes are restricted to Rectangular/Square mazes
@@ -1799,7 +1807,6 @@ export function generatePolarMazeGraph(params = {}) {
       getSeedsA,
       getSeedsB,
       portalCount,
-      algorithm,
       braidPct,
       rng,
       allowFiveFlips: rings >= 3
@@ -1955,7 +1962,6 @@ export function generatePolarMazeGraph(params = {}) {
       channelW_r,
       channelWidthMm,
       goalMode,
-      algorithm,
       braidPct,
       seed,
       arcWalls: wA.arcs,
@@ -1973,7 +1979,7 @@ export function generatePolarMazeGraph(params = {}) {
     };
   }
 
-  const openSet = buildSpanningTree(activeSet, activeAdj, entranceId, algorithm, rng);
+  const openSet = buildSpanningTree(activeSet, activeAdj, entranceId, rng);
 
   const braidExclude = new Set([entranceId]);
   if (goalMode === 'outer_exit') braidExclude.add(exitId);
@@ -2145,7 +2151,6 @@ export function generatePolarMazeGraph(params = {}) {
     channelW_r,
     channelWidthMm,
     goalMode,
-    algorithm,
     braidPct,
     seed,
     arcWalls,

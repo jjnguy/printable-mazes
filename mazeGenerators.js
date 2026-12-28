@@ -4,7 +4,7 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=10';
+import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=11';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -810,7 +810,6 @@ export function buildMazePrintModel(cfg = {}) {
         wallThicknessMm: cfg.wallThicknessMm,
         outerWallExtraMm: cfg.outerWallExtraMm,
         goalMode: cfg.goalMode,
-        algorithm: cfg.algorithm,
         braidPct: cfg.braidPct,
         seed: cfg.seed,
         captiveBall,
@@ -827,7 +826,6 @@ export function buildMazePrintModel(cfg = {}) {
         outerWallExtraMm: cfg.outerWallExtraMm,
         goalMode: cfg.goalMode,
         entrancePos: cfg.entrancePos,
-        algorithm: cfg.algorithm,
         braidPct: cfg.braidPct,
         seed: cfg.seed,
         captiveBall,

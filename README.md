@@ -7,7 +7,7 @@ Once GitHub Pages finishes deploying, the generator is hosted at:
 **https://jjnguy.github.io/printable-mazes/**
 
 ## Features
-- **Rectangular & Circular (Polar) Mazes:** Generate mazes with 4 deterministic seeded algorithms (Recursive Backtracker, Kruskal, Prim, Hunt & Kill) and optional loop braiding.
+- **Rectangular & Circular (Polar) Mazes:** Generate deterministic seeded mazes with a Long-Winding algorithm (multi-tendril backtracker with anti-stub scoring and short-stub grafting for extended dead-ends) and optional loop braiding.
 - **Two Goal Modes:** Choose between a Central Star Sanctuary (symmetric raised 5-pointed star inside a single-door chamber) or a Second Outer Exit.
 - **Full Physical Customization:** Adjust maze dimensions (width/depth/diameter 50–210 mm), complexity/rings, wall height, wall thickness, extra outer rim strength, base floor thickness, rounded or crisp square wall corners, optional hanging/tether eyelets, and flanking Start/Finish badges outside corridors.
 - **Matching Auto-Fitted Tracing Stylus STL Generator:** Generate a tracing stylus in two support-free print modes (Flat-Print Pencil Wand with optional 4 mm string tether eyelet, or Upright Turned Lathe Stylus) with live corridor clearance metrics.

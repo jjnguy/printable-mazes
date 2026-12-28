@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=10" />
+  <link rel="stylesheet" href="styles.css?v=11" />
   <script type="importmap">
   {
     "imports": {
@@ -145,16 +145,6 @@
               <span class="val" id="val-complexity">14 cells</span>
             </label>
             <input type="range" id="inp-complexity" min="5" max="32" step="1" value="14" />
-          </div>
-
-          <div class="control-group compact">
-            <label for="selAlgorithm"><span>Generation Algorithm</span></label>
-            <select id="selAlgorithm">
-              <option value="backtracker">Recursive Backtracker (Long Winding)</option>
-              <option value="kruskal">Kruskal (Balanced Branching)</option>
-              <option value="prim">Prim (Short Twist Branches)</option>
-              <option value="hunt_kill">Hunt &amp; Kill (Organic Corridors)</option>
-            </select>
           </div>
 
           <div class="control-group compact">
@@ -482,7 +472,7 @@
               <span class="intro-feat-icon">▦</span>
               <strong>Rectangular &amp; Circular Mazes</strong>
             </div>
-            <p>Generate crisp, reproducible mazes from any seed using 4 classic maze algorithms and optional loops.</p>
+            <p>Generate crisp, reproducible mazes from any seed with long winding corridors and optional loops.</p>
           </div>
           <div class="intro-feat">
             <div class="intro-feat-head">
@@ -544,6 +534,6 @@
     <form method="dialog"><button class="btn btn-secondary" type="submit">Close</button></form>
   </dialog>
 
-  <script type="module" src="app.js?v=10"></script>
+  <script type="module" src="app.js?v=11"></script>
 </body>
 </html>
