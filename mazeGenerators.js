@@ -4,10 +4,23 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=11';
+import { generateRectMazeGraph } from './mazeAlgorithms.js?v=12';
+import { buildCanonicalQrUrl, generateQrMatrix } from './qrCode.js?v=12';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+export const MAZE_STATIC_SPECS = {
+  wallHeightMm: 4.0,
+  wallThicknessMm: 1.6,
+  outerWallExtraMm: 0.6,
+  baseHeightMm: 2.0,
+  markerRaiseMm: 1.2,
+  wallJoin: 'round',
+  ballClearanceMm: 0.22,
+  qrDebossDepthMm: 0.84,
+  qrInlayHeightMm: 0.20
+};
 
 /* ============================================================================
  * Print-in-Place Captive Ball & 45-Degree Retaining Lip
@@ -459,47 +472,6 @@ function makeThickSegmentPoly(x0, y0, x1, y1, thickness, round = true, capSegs =
   return pts;
 }
 
-function makeArcWallPolys(r, theta0, theta1, thickness, round = true) {
-  const hw = thickness * 0.5;
-  const rInner = Math.max(0.2, r - hw);
-  const rOuter = r + hw;
-  const span = Math.abs(theta1 - theta0);
-  const steps = Math.max(4, Math.ceil(span / (Math.PI / 52)));
-  const pts = [];
-
-  for (let i = 0; i <= steps; i++) {
-    const a = theta0 + ((theta1 - theta0) * i) / steps;
-    pts.push({ x: rOuter * Math.cos(a), y: rOuter * Math.sin(a) });
-  }
-  for (let i = steps; i >= 0; i--) {
-    const a = theta0 + ((theta1 - theta0) * i) / steps;
-    pts.push({ x: rInner * Math.cos(a), y: rInner * Math.sin(a) });
-  }
-
-  const polys = [pts];
-  if (round) {
-    polys.push(makeCirclePoly(r * Math.cos(theta0), r * Math.sin(theta0), hw, 14));
-    polys.push(makeCirclePoly(r * Math.cos(theta1), r * Math.sin(theta1), hw, 14));
-  }
-  return polys;
-}
-
-function makeWedgeCutoutPoly(theta, angularWidth, rInner, rOuter) {
-  const a0 = theta - angularWidth * 0.5;
-  const a1 = theta + angularWidth * 0.5;
-  const steps = Math.max(4, Math.ceil(angularWidth / (Math.PI / 48)));
-  const pts = [];
-  for (let i = 0; i <= steps; i++) {
-    const a = a0 + ((a1 - a0) * i) / steps;
-    pts.push({ x: rOuter * Math.cos(a), y: rOuter * Math.sin(a) });
-  }
-  for (let i = steps; i >= 0; i--) {
-    const a = a0 + ((a1 - a0) * i) / steps;
-    pts.push({ x: rInner * Math.cos(a), y: rInner * Math.sin(a) });
-  }
-  return pts;
-}
-
 function makeStarPoly(cx, cy, rOuter, rInner, points = 5, startAngle = Math.PI * 0.5) {
   const pts = [];
   const total = points * 2;
@@ -535,20 +507,6 @@ function makeBlockArrowPoly(cx, cy, length, headW, shaftW, angleRad) {
   ];
   if (signedArea2D(poly) < 0) poly.reverse();
   return poly;
-}
-
-function makeRotatedRoundedTabPoly(rInner, rOuter, width, angleRad, cornerRadius) {
-  const depth = rOuter - rInner;
-  const rMid = (rInner + rOuter) * 0.5;
-  const local = makeRoundedRectPoly(-depth * 0.5, -width * 0.5, depth * 0.5, width * 0.5, cornerRadius, 6);
-  const cos = Math.cos(angleRad);
-  const sin = Math.sin(angleRad);
-  const cx = rMid * cos;
-  const cy = rMid * sin;
-  return local.map((p) => ({
-    x: cx + p.x * cos - p.y * sin,
-    y: cy + p.x * sin + p.y * cos
-  }));
 }
 
 /* ============================================================================
@@ -651,64 +609,6 @@ function extrudePolyTreeToGeometry(polyTree, yBottom, yTop) {
  * Master Maze 3D Model Builder
  * ============================================================================ */
 
-function computeHangingLoopSpec(graph, hangingLoop) {
-  if (!hangingLoop || hangingLoop === 'none') return null;
-  const outerR = 5.6;
-  const holeR = 2.2;
-
-  if (graph.shape === 'rect') {
-    const W = graph.widthMm;
-    const D = graph.depthMm;
-    let cx = 0;
-    let cy = D * 0.5 + 3.1;
-
-    if (hangingLoop === 'top_left') {
-      cx = -W * 0.5 + Math.max(11, outerR + 3.5);
-      cy = D * 0.5 + 3.1;
-    } else if (hangingLoop === 'top_center') {
-      // Keep clear of centered north exit porch tab in outer_exit mode
-      if (graph.exitDoorway && graph.entrancePos !== 'corners') {
-        const halfTab = Math.max(2.9, Math.min(5.25, (graph.exitDoorway.w + 2.8) * 0.5));
-        cx = Math.max(-W * 0.5 + outerR + 1.5, graph.exitDoorway.cx - (halfTab + outerR + 3.2));
-      } else {
-        cx = 0;
-      }
-      cy = D * 0.5 + 3.1;
-    } else if (hangingLoop === 'bottom_left') {
-      if (graph.entrancePos === 'corners') {
-        const halfTab = Math.max(2.9, Math.min(5.25, (graph.entranceDoorway.w + 2.8) * 0.5));
-        cx = Math.min(W * 0.5 - outerR - 1.5, graph.entranceDoorway.cx + halfTab + outerR + 3.2);
-      } else {
-        cx = -W * 0.5 + Math.max(11, outerR + 3.5);
-      }
-      cy = -D * 0.5 - 3.1;
-    } else {
-      return null;
-    }
-
-    return { cx, cy, outerR, holeR };
-  }
-
-  // Polar hanging loop (offset by exact arc distance when outer_exit has a north exit tab)
-  const R = graph.outerRadiusMm + 3.1;
-  let angle = Math.PI * 0.5;
-  if (hangingLoop === 'top_left') {
-    angle = Math.PI * 0.75;
-  } else if (hangingLoop === 'top_center') {
-    if (graph.exitDoorway) {
-      const minArcSep = 12.5;
-      angle = graph.exitDoorway.theta + minArcSep / Math.max(20, graph.outerRadiusMm);
-    } else {
-      angle = Math.PI * 0.5;
-    }
-  } else if (hangingLoop === 'bottom_left') {
-    angle = Math.PI * 1.25;
-  } else {
-    return null;
-  }
-  return { cx: R * Math.cos(angle), cy: R * Math.sin(angle), outerR, holeR };
-}
-
 function buildCenterlineSlotPaths(corridorPaths, openEdges, ballMetrics, starSpec = null) {
   const CL = window.ClipperLib;
   const slotPolys = [];
@@ -743,7 +643,17 @@ function buildCenterlineSlotPaths(corridorPaths, openEdges, ballMetrics, starSpe
   return clipperExecutePaths(CL.ClipType.ctIntersection, raw, corridorPaths);
 }
 
-function buildCenterlineWallAndLipGeo({ wallPaths, corridorPaths, slotPaths, baseTopZ, wallH, ballMetrics, inverted = false }) {
+function buildCenterlineWallAndLipGeo({
+  wallPaths,
+  corridorPaths,
+  slotPaths,
+  baseTopZ,
+  wallH,
+  ballMetrics,
+  inverted = false,
+  qrDarkPaths = null,
+  qrDebossDepthMm = 0
+}) {
   const CL = window.ClipperLib;
   const K = ballMetrics.lipTiers || 7;
   const maxOverhang = ballMetrics.diagOverhangMm;
@@ -765,11 +675,20 @@ function buildCenterlineWallAndLipGeo({ wallPaths, corridorPaths, slotPaths, bas
         : slotPaths;
       const lipBandK = clipperExecutePaths(CL.ClipType.ctDifference, corridorPaths, openSlotK);
       const tierPathsK = clipperExecutePaths(CL.ClipType.ctUnion, wallPaths, lipBandK);
-      const tierTreeK = clipperExecuteTree(CL.ClipType.ctUnion, tierPathsK);
       const zBot = baseTopZ + zLipStart + step * (k - 1) - zOverlap;
       const zTop = k < K ? (baseTopZ + zLipStart + step * k) : (baseTopZ + wallH);
-      const tGeo = extrudePolyTreeToGeometry(tierTreeK, zBot, zTop);
-      if (tGeo) tierGeos.push(tGeo);
+      if (k === K && qrDarkPaths && qrDarkPaths.length && qrDebossDepthMm > 0) {
+        const zSplit = zTop - qrDebossDepthMm;
+        const lowerRimGeo = extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, tierPathsK), zBot, zSplit);
+        if (lowerRimGeo) tierGeos.push(lowerRimGeo);
+        const debossedTopPaths = clipperExecutePaths(CL.ClipType.ctDifference, tierPathsK, qrDarkPaths);
+        const upperRimGeo = extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, debossedTopPaths), zSplit - zOverlap, zTop);
+        if (upperRimGeo) tierGeos.push(upperRimGeo);
+      } else {
+        const tierTreeK = clipperExecuteTree(CL.ClipType.ctUnion, tierPathsK);
+        const tGeo = extrudePolyTreeToGeometry(tierTreeK, zBot, zTop);
+        if (tGeo) tierGeos.push(tGeo);
+      }
     }
   } else {
     const baseGeo = extrudePolyTreeToGeometry(wallTree, Math.max(0.02, wallH - (zLipStart + step)), wallH + sink);
@@ -796,287 +715,200 @@ export function buildMazePrintModel(cfg = {}) {
   const CL = window.ClipperLib;
   if (!CL) throw new Error('ClipperLib is not loaded.');
 
-  const shape = cfg.shape === 'polar' ? 'polar' : 'rect';
-  const roundJoins = cfg.wallJoin !== 'square';
-  // Captive ball & 2-sided modes are restricted strictly to Rectangular/Square mazes
-  const twoSided = shape === 'rect' && Boolean(cfg.twoSided);
-  const captiveBall = shape === 'rect' && Boolean(cfg.captiveBall || twoSided);
+  const roundJoins = true;
+  const twoSided = Boolean(cfg.twoSided);
+  const captiveBall = Boolean(cfg.captiveBall || twoSided);
   const portalCount = Math.min(6, Math.max(1, Math.round(Number(cfg.portalCount) || 1)));
+  const sizeMm = Math.round(clampNum(cfg.sizeMm ?? cfg.widthMm ?? 120, 50, 210));
+  const qrEnabled = Boolean(cfg.qrCode);
 
-  const graph = shape === 'polar'
-    ? generatePolarMazeGraph({
-        rings: cfg.complexity,
-        diameterMm: cfg.widthMm,
-        wallThicknessMm: cfg.wallThicknessMm,
-        outerWallExtraMm: cfg.outerWallExtraMm,
-        goalMode: cfg.goalMode,
-        braidPct: cfg.braidPct,
-        seed: cfg.seed,
-        captiveBall,
-        twoSided,
-        portalCount,
-        wallJoin: cfg.wallJoin
-      })
-    : generateRectMazeGraph({
-        cols: cfg.complexity,
-        rows: null,
-        widthMm: cfg.widthMm,
-        depthMm: cfg.depthMm,
-        wallThicknessMm: cfg.wallThicknessMm,
-        outerWallExtraMm: cfg.outerWallExtraMm,
-        goalMode: cfg.goalMode,
-        entrancePos: cfg.entrancePos,
-        braidPct: cfg.braidPct,
-        seed: cfg.seed,
-        captiveBall,
-        twoSided,
-        portalCount,
-        wallJoin: cfg.wallJoin
-      });
+  const T = MAZE_STATIC_SPECS.wallThicknessMm;
+  const T_out = T + MAZE_STATIC_SPECS.outerWallExtraMm;
+  const baseH = MAZE_STATIC_SPECS.baseHeightMm;
+  const rawWallH = MAZE_STATIC_SPECS.wallHeightMm;
+  const markerRaise = MAZE_STATIC_SPECS.markerRaiseMm;
+  const ballClearanceMm = MAZE_STATIC_SPECS.ballClearanceMm;
+  const debossD = MAZE_STATIC_SPECS.qrDebossDepthMm;
+  const inlayH = MAZE_STATIC_SPECS.qrInlayHeightMm;
 
-  const T = graph.wallThicknessMm;
-  const T_out = T + graph.outerWallExtraMm;
+  const graph = generateRectMazeGraph({
+    cols: cfg.complexity,
+    rows: null,
+    sizeMm,
+    goalMode: cfg.goalMode,
+    entrancePos: cfg.entrancePos,
+    braidPct: cfg.braidPct,
+    seed: cfg.seed,
+    captiveBall,
+    twoSided,
+    portalCount
+  });
 
-  let basePaths = [];
-  let wallPaths = [];
+  const S = graph.sizeMm ?? sizeMm;
+  let qrData = null;
+  let qrMetrics = null;
+  let qrExtraWestMm = 0;
+  let qrCenterX = 0;
+  let qrCenterY = 0;
+  let qrMatrixSpanMm = 0;
+  let qrModMm = 0;
+
+  if (qrEnabled) {
+    const qrUrl = cfg.qrUrl || buildCanonicalQrUrl({ ...cfg, sizeMm: S, qrCode: true }, cfg.seed);
+    qrData = generateQrMatrix(qrUrl);
+    const N = qrData.count;
+    const maxQrSpan = Math.max(26, S - 4.0);
+    const idealMod = S >= 90 ? 0.95 : 0.88;
+    const modMm = Number(Math.max(0.72, Math.min(idealMod, maxQrSpan / (N + 5))).toFixed(3));
+    const quietMm = Number(Math.max(2.4, modMm * 2.5).toFixed(2));
+    qrMatrixSpanMm = Number((N * modMm).toFixed(3));
+    const qrWallWidthMm = Number((qrMatrixSpanMm + 2 * quietMm).toFixed(2));
+    qrExtraWestMm = Number(Math.max(0, qrWallWidthMm - T_out).toFixed(2));
+    qrModMm = modMm;
+    qrCenterX = (-S * 0.5 - qrExtraWestMm) + qrWallWidthMm * 0.5;
+    qrCenterY = 0;
+    qrMetrics = {
+      url: qrData.url,
+      version: qrData.version,
+      ecc: qrData.ecc,
+      moduleCount: N,
+      moduleMm: modMm,
+      quietMm,
+      matrixSpanMm: qrMatrixSpanMm,
+      wallWidthMm: qrWallWidthMm,
+      extraWestMm: qrExtraWestMm,
+      debossDepthMm: debossD,
+      physicalRecessMm: Number((debossD - inlayH).toFixed(2))
+    };
+  }
+
+  const outerMinX = -S * 0.5 - qrExtraWestMm;
+  const outerMaxX = S * 0.5;
+  const outerMinY = -S * 0.5;
+  const outerMaxY = S * 0.5;
+  graph.outerMinX = outerMinX;
+  graph.outerMaxX = outerMaxX;
+  graph.qrExtraWestMm = qrExtraWestMm;
+  graph.totalWidthMm = Number((S + qrExtraWestMm).toFixed(2));
+
+  const W = S;
+  const D = S;
+  // Keep outer corner fillet strictly < T_out so outer tangent vertices never share Y with innerPoly (avoids earcut collinear hole-bridge T-junctions)
+  const rCorner = Math.min(3.5, Math.max(0.6, T_out * 0.75));
+  const outerPoly = makeRoundedRectPoly(outerMinX, outerMinY, outerMaxX, outerMaxY, rCorner, 6);
+  const innerPoly = makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out);
+
+  let basePaths = toClipperPaths([outerPoly]);
+  const outerFrame = clipperExecutePaths(
+    CL.ClipType.ctDifference,
+    toClipperPaths([outerPoly]),
+    toClipperPaths([innerPoly])
+  );
+
+  const doorCutouts = [
+    makeRectPoly(
+      graph.entranceDoorway.x,
+      graph.entranceDoorway.y,
+      graph.entranceDoorway.x + graph.entranceDoorway.w,
+      graph.entranceDoorway.y + graph.entranceDoorway.h
+    )
+  ];
+  if (graph.exitDoorway) {
+    doorCutouts.push(
+      makeRectPoly(
+        graph.exitDoorway.x,
+        graph.exitDoorway.y,
+        graph.exitDoorway.x + graph.exitDoorway.w,
+        graph.exitDoorway.y + graph.exitDoorway.h
+      )
+    );
+  }
+
+  const wallPolys = [];
+  for (let i = 0; i < graph.wallSegments.length; i++) {
+    const seg = graph.wallSegments[i];
+    wallPolys.push(makeThickSegmentPoly(seg.x0, seg.y0, seg.x1, seg.y1, seg.thickness, roundJoins, 8));
+  }
+
+  const interiorWalls = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
+  const combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWalls);
+  // Captive ball: keep the outer perimeter closed so the ball can never roll out of the maze
+  let wallPaths = captiveBall
+    ? combinedWalls
+    : clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
+
   let wallPathsB = [];
-  let playableAreaPaths = [];
-  let playableAreaPathsB = [];
-  let chamberMaskPaths = [];
-  let southTabPoly = null;
-  let northTabPoly = null;
-  let bottomExitArrowPoly = null;
+  const playableAreaPaths = toClipperPaths([innerPoly]);
+  const playableAreaPathsB = playableAreaPaths;
+  if (twoSided && graph.wallSegmentsB) {
+    const wallPolysB = graph.wallSegmentsB.map((seg) =>
+      makeThickSegmentPoly(seg.x0, seg.y0, seg.x1, seg.y1, seg.thickness, roundJoins, 8)
+    );
+    const interiorWallsB = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolysB));
+    wallPathsB = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWallsB);
+  }
+
+  // Build debossed QR dark module geometry strictly inside the thickened West outer wall
+  let qrDarkPaths = [];
+  if (qrData && qrMetrics) {
+    const N = qrData.count;
+    const qrX0 = qrCenterX - qrMatrixSpanMm * 0.5;
+    const qrYTop = qrCenterY + qrMatrixSpanMm * 0.5;
+    const darkPolys = [];
+    for (let r = 0; r < N; r++) {
+      const row = qrData.modules[r];
+      const y1 = qrYTop - r * qrModMm;
+      const y0 = y1 - qrModMm;
+      for (let c = 0; c < N; c++) {
+        if (!row[c]) continue;
+        const x0 = qrX0 + c * qrModMm;
+        darkPolys.push(makeRectPoly(x0, y0, x0 + qrModMm, y1));
+      }
+    }
+    const unionDark = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(darkPolys));
+    // Tiny -0.015 mm miter inset splits diagonal-only checkerboard corner pinches (prevents non-manifold bow-tie vertices)
+    const splitDark = clipperOffsetPaths(unionDark, -0.015, CL.JoinType.jtMiter);
+    const safeWallZone = clipperOffsetPaths(outerFrame, -1.0, CL.JoinType.jtMiter);
+    qrDarkPaths = clipperExecutePaths(CL.ClipType.ctIntersection, splitDark, safeWallZone);
+  }
+
   const rawMarkerPolys = [];
   const earTabPolys = [];
 
-  if (shape === 'rect') {
-    const W = graph.widthMm;
-    const D = graph.depthMm;
-    // Keep outer corner fillet strictly < T_out so outer tangent vertices never share Y with innerPoly (avoids earcut collinear hole-bridge T-junctions)
-    const rCorner = Math.min(3.5, Math.max(0.6, T_out * 0.75));
-    const outerPoly = makeRoundedRectPoly(-W * 0.5, -D * 0.5, W * 0.5, D * 0.5, rCorner, 6);
-    const innerPoly = makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out);
+  // Centered external Entrance threshold porch tab & directional block arrow aligned dead-center with the entrance opening
+  const entDoorW = graph.entranceDoorway.w;
+  const entCx = graph.entranceDoorway.cx;
+  const entTabW = Math.max(5.8, Math.min(10.5, entDoorW + Math.min(T_out * 1.6, 2.8)));
+  const entTabDepth = Math.max(5.4, Math.min(6.8, entTabW * 0.72));
+  const entTabX0 = Math.max(-W * 0.5, entCx - entTabW * 0.5);
+  const entTabX1 = Math.min(W * 0.5, entCx + entTabW * 0.5);
+  const southTabPoly = makeRoundedRectPoly(entTabX0, -D * 0.5 - entTabDepth, entTabX1, -D * 0.5 + T_out + 0.6, Math.min(2.6, entTabW * 0.35), 6);
+  earTabPolys.push(southTabPoly);
+  const entArrowLen = Math.min(entTabDepth - 1.5, 4.3);
+  const entArrowHeadW = Math.max(2.5, Math.min(entTabW - 1.8, entDoorW * 0.80, 4.4));
+  const entArrowShaftW = Math.max(1.15, entArrowHeadW * 0.44);
+  rawMarkerPolys.push(
+    makeBlockArrowPoly(entCx, -D * 0.5 - entTabDepth * 0.52, entArrowLen, entArrowHeadW, entArrowShaftW, Math.PI * 0.5)
+  );
 
-    basePaths = toClipperPaths([outerPoly]);
-
-    // Outer perimeter wall frame minus entrance/exit doorway cutouts
-    const outerFrame = clipperExecutePaths(
-      CL.ClipType.ctDifference,
-      toClipperPaths([outerPoly]),
-      toClipperPaths([innerPoly])
-    );
-
-    const doorCutouts = [
-      makeRectPoly(
-        graph.entranceDoorway.x,
-        graph.entranceDoorway.y,
-        graph.entranceDoorway.x + graph.entranceDoorway.w,
-        graph.entranceDoorway.y + graph.entranceDoorway.h
-      )
-    ];
-    if (graph.exitDoorway) {
-      doorCutouts.push(
-        makeRectPoly(
-          graph.exitDoorway.x,
-          graph.exitDoorway.y,
-          graph.exitDoorway.x + graph.exitDoorway.w,
-          graph.exitDoorway.y + graph.exitDoorway.h
-        )
-      );
-    }
-
-    const wallPolys = [];
-    for (let i = 0; i < graph.wallSegments.length; i++) {
-      const seg = graph.wallSegments[i];
-      wallPolys.push(makeThickSegmentPoly(seg.x0, seg.y0, seg.x1, seg.y1, seg.thickness, roundJoins, 8));
-    }
-
-    const interiorWalls = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
-    const combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWalls);
-    // Captive ball: keep the outer perimeter closed so the ball can never roll out of the maze
-    wallPaths = captiveBall
-      ? combinedWalls
-      : clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
-
-    playableAreaPaths = toClipperPaths([innerPoly]);
-    playableAreaPathsB = playableAreaPaths;
-    if (twoSided && graph.wallSegmentsB) {
-      const wallPolysB = graph.wallSegmentsB.map((seg) =>
-        makeThickSegmentPoly(seg.x0, seg.y0, seg.x1, seg.y1, seg.thickness, roundJoins, 8)
-      );
-      const interiorWallsB = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolysB));
-      wallPathsB = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWallsB);
-      if (graph.goalMode === 'center_star' && graph.chamberBounds) {
-        const cb = graph.chamberBounds;
-        chamberMaskPaths = toClipperPaths([makeRectPoly(cb.xMin, cb.yMin, cb.xMax, cb.yMax)]);
-      }
-    }
-
-    // Centered external Entrance threshold porch tab & directional block arrow aligned dead-center with the entrance opening
-    const entDoorW = graph.entranceDoorway.w;
-    const entCx = graph.entranceDoorway.cx;
-    const entTabW = Math.max(5.8, Math.min(10.5, entDoorW + Math.min(T_out * 1.6, 2.8)));
-    const entTabDepth = Math.max(5.4, Math.min(6.8, entTabW * 0.72));
-    const entTabX0 = Math.max(-W * 0.5, entCx - entTabW * 0.5);
-    const entTabX1 = Math.min(W * 0.5, entCx + entTabW * 0.5);
-    southTabPoly = makeRoundedRectPoly(entTabX0, -D * 0.5 - entTabDepth, entTabX1, -D * 0.5 + T_out + 0.6, Math.min(2.6, entTabW * 0.35), 6);
-    earTabPolys.push(southTabPoly);
-    const entArrowLen = Math.min(entTabDepth - 1.5, 4.3);
-    const entArrowHeadW = Math.max(2.5, Math.min(entTabW - 1.8, entDoorW * 0.80, 4.4));
-    const entArrowShaftW = Math.max(1.15, entArrowHeadW * 0.44);
-    rawMarkerPolys.push(
-      makeBlockArrowPoly(entCx, -D * 0.5 - entTabDepth * 0.52, entArrowLen, entArrowHeadW, entArrowShaftW, Math.PI * 0.5)
-    );
-
-    // Centered external Exit threshold porch tab & outward directional arrow aligned dead-center with the exit opening
-    if (graph.exitDoorway) {
-      const extDoorW = graph.exitDoorway.w;
-      const extCx = graph.exitDoorway.cx;
-      const extTabW = Math.max(5.8, Math.min(10.5, extDoorW + Math.min(T_out * 1.6, 2.8)));
-      const extTabDepth = Math.max(5.4, Math.min(6.8, extTabW * 0.72));
-      const extTabX0 = Math.max(-W * 0.5, extCx - extTabW * 0.5);
-      const extTabX1 = Math.min(W * 0.5, extCx + extTabW * 0.5);
-      northTabPoly = makeRoundedRectPoly(extTabX0, D * 0.5 - T_out - 0.6, extTabX1, D * 0.5 + extTabDepth, Math.min(2.6, extTabW * 0.35), 6);
-      earTabPolys.push(northTabPoly);
-      const extArrowLen = Math.min(extTabDepth - 1.5, 4.3);
-      const extArrowHeadW = Math.max(2.5, Math.min(extTabW - 1.8, extDoorW * 0.80, 4.4));
-      const extArrowShaftW = Math.max(1.15, extArrowHeadW * 0.44);
-      const extArrow = makeBlockArrowPoly(extCx, D * 0.5 + extTabDepth * 0.52, extArrowLen, extArrowHeadW, extArrowShaftW, Math.PI * 0.5);
-      if (twoSided) bottomExitArrowPoly = extArrow;
-      else rawMarkerPolys.push(extArrow);
-    }
-  } else {
-    // Polar / Circular maze
-    const R_out = graph.outerRadiusMm;
-    const R_in = graph.innerRadiusMm;
-    const outerPoly = makeCirclePoly(0, 0, R_out, 112);
-    const innerPoly = makeCirclePoly(0, 0, R_in, 112);
-
-    basePaths = toClipperPaths([outerPoly]);
-
-    const outerFrame = clipperExecutePaths(
-      CL.ClipType.ctDifference,
-      toClipperPaths([outerPoly]),
-      toClipperPaths([innerPoly])
-    );
-
-    const doorCutouts = [
-      makeWedgeCutoutPoly(
-        graph.entranceDoorway.theta,
-        graph.entranceDoorway.angularWidth,
-        graph.entranceDoorway.rInner,
-        graph.entranceDoorway.rOuter
-      )
-    ];
-    if (graph.exitDoorway) {
-      doorCutouts.push(
-        makeWedgeCutoutPoly(
-          graph.exitDoorway.theta,
-          graph.exitDoorway.angularWidth,
-          graph.exitDoorway.rInner,
-          graph.exitDoorway.rOuter
-        )
-      );
-    }
-
-    const wallPolys = [];
-    for (let i = 0; i < graph.arcWalls.length; i++) {
-      const a = graph.arcWalls[i];
-      wallPolys.push(...makeArcWallPolys(a.r, a.theta0, a.theta1, a.thickness, roundJoins));
-    }
-    for (let i = 0; i < graph.spokeWalls.length; i++) {
-      const s = graph.spokeWalls[i];
-      wallPolys.push(
-        makeThickSegmentPoly(
-          s.r0 * Math.cos(s.theta),
-          s.r0 * Math.sin(s.theta),
-          s.r1 * Math.cos(s.theta),
-          s.r1 * Math.sin(s.theta),
-          s.thickness,
-          roundJoins,
-          8
-        )
-      );
-    }
-
-    const interiorWalls = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
-    let combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWalls);
-    const hubCirclePaths = toClipperPaths([makeCirclePoly(0, 0, graph.hubRadiusMm + T * 0.5, 64)]);
-    // Polar outer_exit + captiveBall (or Side A of 2-sided): fill non-goal hub solid!
-    const excludedHubPaths = (twoSided ? graph.hubExcludedA : (captiveBall && graph.hubExcludedFromBall))
-      ? hubCirclePaths
-      : null;
-    if (excludedHubPaths) {
-      combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, combinedWalls, excludedHubPaths);
-    }
-    wallPaths = captiveBall
-      ? combinedWalls
-      : clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
-
-    playableAreaPaths = toClipperPaths([innerPoly]);
-    if (excludedHubPaths) {
-      playableAreaPaths = clipperExecutePaths(
-        CL.ClipType.ctDifference,
-        playableAreaPaths,
-        excludedHubPaths
-      );
-    }
-
-    if (twoSided && graph.arcWallsB && graph.spokeWallsB) {
-      const wallPolysB = [];
-      for (let i = 0; i < graph.arcWallsB.length; i++) {
-        const a = graph.arcWallsB[i];
-        wallPolysB.push(...makeArcWallPolys(a.r, a.theta0, a.theta1, a.thickness, roundJoins));
-      }
-      for (let i = 0; i < graph.spokeWallsB.length; i++) {
-        const s = graph.spokeWallsB[i];
-        wallPolysB.push(
-          makeThickSegmentPoly(
-            s.r0 * Math.cos(s.theta),
-            s.r0 * Math.sin(s.theta),
-            s.r1 * Math.cos(s.theta),
-            s.r1 * Math.sin(s.theta),
-            s.thickness,
-            roundJoins,
-            8
-          )
-        );
-      }
-      const interiorWallsB = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolysB));
-      wallPathsB = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWallsB);
-      playableAreaPathsB = toClipperPaths([innerPoly]);
-      if (graph.hubExcludedB) {
-        wallPathsB = clipperExecutePaths(CL.ClipType.ctUnion, wallPathsB, hubCirclePaths);
-        playableAreaPathsB = clipperExecutePaths(CL.ClipType.ctDifference, playableAreaPathsB, hubCirclePaths);
-      } else if (graph.goalMode === 'center_star') {
-        chamberMaskPaths = hubCirclePaths;
-      }
-    }
-
-    // Centered external Entrance porch tab & radially inward block arrow aligned dead-center with the polar entrance opening
-    const entDoorW = graph.entranceDoorway.widthMm;
-    const entAng = graph.entranceDoorway.theta;
-    const pTabW = Math.max(5.8, Math.min(10.5, entDoorW + Math.min(T_out * 1.6, 2.8)));
-    const pTabDepth = Math.max(5.4, Math.min(6.8, pTabW * 0.72));
-    southTabPoly = makeRotatedRoundedTabPoly(R_in - 0.6, R_out + pTabDepth, pTabW, entAng, Math.min(2.6, pTabW * 0.35));
-    earTabPolys.push(southTabPoly);
-    const pArrowLen = Math.min(pTabDepth - 1.5, 4.3);
-    const pArrowHeadW = Math.max(2.5, Math.min(pTabW - 1.8, entDoorW * 0.80, 4.4));
-    const pArrowShaftW = Math.max(1.15, pArrowHeadW * 0.44);
-    const entMarkR = R_out + pTabDepth * 0.52;
-    rawMarkerPolys.push(
-      makeBlockArrowPoly(entMarkR * Math.cos(entAng), entMarkR * Math.sin(entAng), pArrowLen, pArrowHeadW, pArrowShaftW, entAng + Math.PI)
-    );
-
-    if (graph.exitDoorway) {
-      const extAng = graph.exitDoorway.theta;
-      northTabPoly = makeRotatedRoundedTabPoly(R_in - 0.6, R_out + pTabDepth, pTabW, extAng, Math.min(2.6, pTabW * 0.35));
-      earTabPolys.push(northTabPoly);
-      const extMarkR = R_out + pTabDepth * 0.52;
-      const extArrow = makeBlockArrowPoly(extMarkR * Math.cos(extAng), extMarkR * Math.sin(extAng), pArrowLen, pArrowHeadW, pArrowShaftW, extAng);
-      if (twoSided) bottomExitArrowPoly = extArrow;
-      else rawMarkerPolys.push(extArrow);
-    }
+  // Centered external Exit threshold porch tab & outward directional arrow aligned dead-center with the exit opening
+  let northTabPoly = null;
+  let bottomExitArrowPoly = null;
+  if (graph.exitDoorway) {
+    const extDoorW = graph.exitDoorway.w;
+    const extCx = graph.exitDoorway.cx;
+    const extTabW = Math.max(5.8, Math.min(10.5, extDoorW + Math.min(T_out * 1.6, 2.8)));
+    const extTabDepth = Math.max(5.4, Math.min(6.8, extTabW * 0.72));
+    const extTabX0 = Math.max(-W * 0.5, extCx - extTabW * 0.5);
+    const extTabX1 = Math.min(W * 0.5, extCx + extTabW * 0.5);
+    northTabPoly = makeRoundedRectPoly(extTabX0, D * 0.5 - T_out - 0.6, extTabX1, D * 0.5 + extTabDepth, Math.min(2.6, extTabW * 0.35), 6);
+    earTabPolys.push(northTabPoly);
+    const extArrowLen = Math.min(extTabDepth - 1.5, 4.3);
+    const extArrowHeadW = Math.max(2.5, Math.min(extTabW - 1.8, extDoorW * 0.80, 4.4));
+    const extArrowShaftW = Math.max(1.15, extArrowHeadW * 0.44);
+    const extArrow = makeBlockArrowPoly(extCx, D * 0.5 + extTabDepth * 0.52, extArrowLen, extArrowHeadW, extArrowShaftW, Math.PI * 0.5);
+    if (twoSided) bottomExitArrowPoly = extArrow;
+    else rawMarkerPolys.push(extArrow);
   }
 
   // Merge flanking ear tabs cleanly into basePaths (keeping walls clear!)
@@ -1102,26 +934,6 @@ export function buildMazePrintModel(cfg = {}) {
     rawMarkerPolys.push(...starPaths.map((cp) => cp.map((p) => ({ x: p.X / CLIPPER_SCALE, y: p.Y / CLIPPER_SCALE }))));
   }
 
-  // Optional Hanging / Tether Eyelet
-  const loopSpec = computeHangingLoopSpec(graph, cfg.hangingLoop);
-  let loopRingPaths = [];
-  if (loopSpec) {
-    const loopOuter = toClipperPaths([makeCirclePoly(loopSpec.cx, loopSpec.cy, loopSpec.outerR, 40)]);
-    const loopHole = toClipperPaths([makeCirclePoly(loopSpec.cx, loopSpec.cy, loopSpec.holeR, 32)]);
-    const loopRing = clipperExecutePaths(CL.ClipType.ctDifference, loopOuter, loopHole);
-    loopRingPaths = loopRing;
-
-    basePaths = clipperExecutePaths(CL.ClipType.ctUnion, basePaths, loopOuter);
-    basePaths = clipperExecutePaths(CL.ClipType.ctDifference, basePaths, loopHole);
-
-    wallPaths = clipperExecutePaths(CL.ClipType.ctUnion, wallPaths, loopRing);
-    wallPaths = clipperExecutePaths(CL.ClipType.ctDifference, wallPaths, loopHole);
-    if (twoSided) {
-      wallPathsB = clipperExecutePaths(CL.ClipType.ctUnion, wallPathsB, loopRing);
-      wallPathsB = clipperExecutePaths(CL.ClipType.ctDifference, wallPathsB, loopHole);
-    }
-  }
-
   // Keep walls strictly within basePaths footprint
   wallPaths = clipperExecutePaths(CL.ClipType.ctIntersection, wallPaths, basePaths);
   if (twoSided) {
@@ -1138,19 +950,11 @@ export function buildMazePrintModel(cfg = {}) {
   }
 
   // Extrude watertight 3D geometries (0.06mm sink eliminates coplanar Z-fighting & guarantees solid slicing)
-  const baseH = Math.max(twoSided ? 1.2 : 1.0, Number(cfg.baseHeightMm) || 2.0);
-  const rawWallH = Math.max(1.5, Number(cfg.wallHeightMm) || 4.0);
-  const maxChannelMm = shape === 'polar'
-    ? Math.max(graph.channelWidthMm, graph.channelW_r)
-    : Math.max(graph.channelWidthMm, graph.channelW_x, graph.channelW_y);
+  const maxChannelMm = Math.max(graph.channelWidthMm, graph.channelW_x, graph.channelW_y);
   const ballMetrics = captiveBall
-    ? computeCaptiveBallMetrics(graph.channelWidthMm, maxChannelMm, rawWallH, { ...cfg, twoSided })
+    ? computeCaptiveBallMetrics(graph.channelWidthMm, maxChannelMm, rawWallH, { ballClearanceMm, twoSided })
     : null;
   const wallH = ballMetrics ? ballMetrics.effectiveWallHeightMm : rawWallH;
-  const markerRaise = Math.min(
-    Math.max(0.4, Number(cfg.markerRaiseMm) || 1.2),
-    Math.max(0.4, wallH - 0.35)
-  );
   const sink = 0.06;
 
   if (twoSided && ballMetrics) {
@@ -1158,9 +962,6 @@ export function buildMazePrintModel(cfg = {}) {
     const midBot = wallH;
     const midTop = wallH + plateH;
     const totalH = 2 * wallH + plateH;
-    const K = 5;
-    const step = ballMetrics.lipOverhangMm / K;
-    const zOverlap = 0.03;
 
     // Wall-aligned square transfer chutes eliminate mid-air curved-perimeter bowstringing on FDM bridges
     const halfHoleX = Math.max(1.5, (graph.channelW_x - 0.08) * 0.5);
@@ -1237,7 +1038,9 @@ export function buildMazePrintModel(cfg = {}) {
       baseTopZ: 0,
       wallH,
       ballMetrics,
-      inverted: true
+      inverted: true,
+      qrDarkPaths: null,
+      qrDebossDepthMm: 0
     });
     const wallAGeo = buildCenterlineWallAndLipGeo({
       wallPaths,
@@ -1246,14 +1049,23 @@ export function buildMazePrintModel(cfg = {}) {
       baseTopZ: midTop,
       wallH,
       ballMetrics,
-      inverted: false
+      inverted: false,
+      qrDarkPaths,
+      qrDebossDepthMm: debossD
     });
 
     const wallGeo = concatNonIndexedGeometries([wallBGeo, wallAGeo]);
     const ballGeo = buildCaptiveBallGeometry(graph.ballStartPos.x, graph.ballStartPos.y, midTop, ballMetrics);
+    const qrGeo = qrDarkPaths.length
+      ? extrudePolyTreeToGeometry(
+          clipperExecuteTree(CL.ClipType.ctUnion, qrDarkPaths),
+          totalH - debossD - 0.03,
+          totalH - debossD + inlayH
+        )
+      : null;
 
     let triCount = 0;
-    for (const g of [baseGeo, markerGeo, wallGeo, ballGeo]) {
+    for (const g of [baseGeo, markerGeo, wallGeo, ballGeo, qrGeo]) {
       if (g) triCount += g.attributes.position.count / 3;
     }
 
@@ -1269,11 +1081,14 @@ export function buildMazePrintModel(cfg = {}) {
       markerGeo,
       wallGeo,
       ballGeo,
+      qrGeo,
+      qrMetrics,
       ballMetrics,
       solutionPoints3D,
       stats: {
-        widthMm: graph.widthMm,
-        depthMm: graph.depthMm,
+        widthMm: graph.totalWidthMm,
+        mazeSizeMm: S,
+        depthMm: D,
         baseTopMm: midTop,
         midPlateBotMm: midBot,
         midPlateTopMm: midTop,
@@ -1285,11 +1100,12 @@ export function buildMazePrintModel(cfg = {}) {
         channelWidthMm: graph.channelWidthMm,
         captiveBall: true,
         twoSided: true,
+        qrCode: Boolean(qrMetrics),
         portalCount: (graph.portalCells || []).length,
         solutionFlips: graph.solutionFlips || 0,
         solutionSteps: graph.solutionSteps,
         triangles: Math.round(triCount),
-        colsOrRings: shape === 'polar' ? `${graph.rings} rings` : `${graph.cols}×${graph.rows}`,
+        colsOrRings: `${graph.cols}×${graph.rows}`,
         islandCount: extractIslandsFromPolyTree(clipperExecuteTree(CL.ClipType.ctUnion, middlePlatePaths)).length
       }
     };
@@ -1306,6 +1122,7 @@ export function buildMazePrintModel(cfg = {}) {
 
   let wallGeo = null;
   let ballGeo = null;
+  let qrGeo = null;
   if (ballMetrics && wallTree) {
     const corridorPaths = clipperExecutePaths(CL.ClipType.ctDifference, playableAreaPaths, wallPaths);
     const starSpec = graph.goalMode === 'center_star'
@@ -1324,17 +1141,42 @@ export function buildMazePrintModel(cfg = {}) {
       baseTopZ: baseH,
       wallH,
       ballMetrics,
-      inverted: false
+      inverted: false,
+      qrDarkPaths,
+      qrDebossDepthMm: debossD
     });
     ballGeo = buildCaptiveBallGeometry(graph.ballStartPos.x, graph.ballStartPos.y, baseH, ballMetrics);
-  } else {
-    wallGeo = wallTree
-      ? extrudePolyTreeToGeometry(wallTree, Math.max(0.02, baseH - sink), baseH + wallH)
-      : null;
+    if (qrDarkPaths.length) {
+      qrGeo = extrudePolyTreeToGeometry(
+        clipperExecuteTree(CL.ClipType.ctUnion, qrDarkPaths),
+        baseH + wallH - debossD - 0.03,
+        baseH + wallH - debossD + inlayH
+      );
+    }
+  } else if (wallTree) {
+    if (qrDarkPaths.length) {
+      const wallTop = baseH + wallH;
+      const recessFloorZ = wallTop - debossD;
+      const lowerWallGeo = extrudePolyTreeToGeometry(wallTree, Math.max(0.02, baseH - sink), recessFloorZ);
+      const upperWallPaths = clipperExecutePaths(CL.ClipType.ctDifference, wallPaths, qrDarkPaths);
+      const upperWallGeo = extrudePolyTreeToGeometry(
+        clipperExecuteTree(CL.ClipType.ctUnion, upperWallPaths),
+        recessFloorZ - sink,
+        wallTop
+      );
+      wallGeo = concatNonIndexedGeometries([lowerWallGeo, upperWallGeo]);
+      qrGeo = extrudePolyTreeToGeometry(
+        clipperExecuteTree(CL.ClipType.ctUnion, qrDarkPaths),
+        recessFloorZ - sink,
+        recessFloorZ + inlayH
+      );
+    } else {
+      wallGeo = extrudePolyTreeToGeometry(wallTree, Math.max(0.02, baseH - sink), baseH + wallH);
+    }
   }
 
   let triCount = 0;
-  for (const g of [baseGeo, markerGeo, wallGeo, ballGeo]) {
+  for (const g of [baseGeo, markerGeo, wallGeo, ballGeo, qrGeo]) {
     if (g) triCount += g.attributes.position.count / 3;
   }
 
@@ -1349,11 +1191,14 @@ export function buildMazePrintModel(cfg = {}) {
     markerGeo,
     wallGeo,
     ballGeo,
+    qrGeo,
+    qrMetrics,
     ballMetrics,
     solutionPoints3D,
     stats: {
-      widthMm: graph.widthMm,
-      depthMm: graph.depthMm,
+      widthMm: graph.totalWidthMm,
+      mazeSizeMm: S,
+      depthMm: D,
       baseTopMm: baseH,
       markerTopMm: markerGeo ? baseH + markerRaise : baseH,
       wallTopMm: baseH + wallH,
@@ -1362,9 +1207,10 @@ export function buildMazePrintModel(cfg = {}) {
       wallRaisedForBall: Boolean(ballMetrics && wallH > rawWallH + 0.01),
       channelWidthMm: graph.channelWidthMm,
       captiveBall,
+      qrCode: Boolean(qrMetrics),
       solutionSteps: graph.solutionSteps,
       triangles: Math.round(triCount),
-      colsOrRings: shape === 'polar' ? `${graph.rings} rings` : `${graph.cols}×${graph.rows}`,
+      colsOrRings: `${graph.cols}×${graph.rows}`,
       islandCount: extractIslandsFromPolyTree(baseTree).length
     }
   };
@@ -1500,52 +1346,17 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
   const graph = mazeModel.graph;
   const T = graph.wallThicknessMm;
   const T_out = T + graph.outerWallExtraMm;
-  const roundJoins = cfg.wallJoin !== 'square';
+  const roundJoins = true;
   const twoSided = Boolean(graph.twoSided);
   const captiveBall = Boolean((cfg.captiveBall || twoSided) && mazeModel.ballMetrics);
 
   if (twoSided) {
-    let playableA = [];
-    let playableB = [];
-    let wallA = [];
-    let wallB = [];
-    let chamberMaskPaths = [];
-
-    if (graph.shape === 'rect') {
-      const W = graph.widthMm;
-      const D = graph.depthMm;
-      playableA = toClipperPaths([makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out)]);
-      playableB = playableA;
-      wallA = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(graph.wallSegments.map((s) => makeThickSegmentPoly(s.x0, s.y0, s.x1, s.y1, s.thickness, roundJoins, 8))));
-      wallB = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths((graph.wallSegmentsB || []).map((s) => makeThickSegmentPoly(s.x0, s.y0, s.x1, s.y1, s.thickness, roundJoins, 8))));
-      if (graph.goalMode === 'center_star' && graph.chamberBounds) {
-        const cb = graph.chamberBounds;
-        chamberMaskPaths = toClipperPaths([makeRectPoly(cb.xMin, cb.yMin, cb.xMax, cb.yMax)]);
-      }
-    } else {
-      const basePlay = toClipperPaths([makeCirclePoly(0, 0, graph.innerRadiusMm, 112)]);
-      const hubCircle = toClipperPaths([makeCirclePoly(0, 0, graph.hubRadiusMm + T * 0.5, 64)]);
-      const toPolarWallPaths = (arcs, spokes) => {
-        const polys = [];
-        for (const a of arcs || []) polys.push(...makeArcWallPolys(a.r, a.theta0, a.theta1, a.thickness, roundJoins));
-        for (const s of spokes || []) polys.push(makeThickSegmentPoly(s.r0 * Math.cos(s.theta), s.r0 * Math.sin(s.theta), s.r1 * Math.cos(s.theta), s.r1 * Math.sin(s.theta), s.thickness, roundJoins, 8));
-        return clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(polys));
-      };
-      wallA = toPolarWallPaths(graph.arcWalls, graph.spokeWalls);
-      wallB = toPolarWallPaths(graph.arcWallsB, graph.spokeWallsB);
-      playableA = basePlay;
-      playableB = basePlay;
-      if (graph.hubExcludedA) {
-        wallA = clipperExecutePaths(CL.ClipType.ctUnion, wallA, hubCircle);
-        playableA = clipperExecutePaths(CL.ClipType.ctDifference, playableA, hubCircle);
-      }
-      if (graph.hubExcludedB) {
-        wallB = clipperExecutePaths(CL.ClipType.ctUnion, wallB, hubCircle);
-        playableB = clipperExecutePaths(CL.ClipType.ctDifference, playableB, hubCircle);
-      } else if (graph.goalMode === 'center_star') {
-        chamberMaskPaths = hubCircle;
-      }
-    }
+    const W = graph.widthMm;
+    const D = graph.depthMm;
+    const playableA = toClipperPaths([makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out)]);
+    const playableB = playableA;
+    const wallA = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(graph.wallSegments.map((s) => makeThickSegmentPoly(s.x0, s.y0, s.x1, s.y1, s.thickness, roundJoins, 8))));
+    const wallB = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths((graph.wallSegmentsB || []).map((s) => makeThickSegmentPoly(s.x0, s.y0, s.x1, s.y1, s.thickness, roundJoins, 8))));
 
     const corrA = clipperExecutePaths(CL.ClipType.ctDifference, playableA, wallA);
     const corrB = clipperExecutePaths(CL.ClipType.ctDifference, playableB, wallB);
@@ -1611,42 +1422,11 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
     };
   }
 
-  let playablePaths = [];
-  let wallPaths = [];
-  if (graph.shape === 'rect') {
-    const W = graph.widthMm;
-    const D = graph.depthMm;
-    playablePaths = toClipperPaths([makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out)]);
-    const wallPolys = graph.wallSegments.map((seg) => makeThickSegmentPoly(seg.x0, seg.y0, seg.x1, seg.y1, seg.thickness, roundJoins, 8));
-    wallPaths = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
-  } else {
-    playablePaths = toClipperPaths([makeCirclePoly(0, 0, graph.innerRadiusMm, 112)]);
-    const wallPolys = [];
-    for (let i = 0; i < graph.arcWalls.length; i++) {
-      const a = graph.arcWalls[i];
-      wallPolys.push(...makeArcWallPolys(a.r, a.theta0, a.theta1, a.thickness, roundJoins));
-    }
-    for (let i = 0; i < graph.spokeWalls.length; i++) {
-      const s = graph.spokeWalls[i];
-      wallPolys.push(
-        makeThickSegmentPoly(
-          s.r0 * Math.cos(s.theta),
-          s.r0 * Math.sin(s.theta),
-          s.r1 * Math.cos(s.theta),
-          s.r1 * Math.sin(s.theta),
-          s.thickness,
-          roundJoins,
-          8
-        )
-      );
-    }
-    wallPaths = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
-    if (captiveBall && graph.hubExcludedFromBall) {
-      const hubCircle = toClipperPaths([makeCirclePoly(0, 0, graph.hubRadiusMm + T * 0.5, 64)]);
-      wallPaths = clipperExecutePaths(CL.ClipType.ctUnion, wallPaths, hubCircle);
-      playablePaths = clipperExecutePaths(CL.ClipType.ctDifference, playablePaths, hubCircle);
-    }
-  }
+  const W = graph.widthMm;
+  const D = graph.depthMm;
+  const playablePaths = toClipperPaths([makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out)]);
+  const wallPolys = graph.wallSegments.map((seg) => makeThickSegmentPoly(seg.x0, seg.y0, seg.x1, seg.y1, seg.thickness, roundJoins, 8));
+  const wallPaths = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
 
   const corridorPaths = clipperExecutePaths(CL.ClipType.ctDifference, playablePaths, wallPaths);
   const corridorIslands = countSolidIslands(corridorPaths);

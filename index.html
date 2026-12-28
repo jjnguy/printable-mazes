@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-  <title>Printable Mazes Studio — 3D-Printable Flat Maze &amp; Tracing Stylus STL Generator</title>
+  <title>Printable Mazes Studio — 3D-Printable Square Maze &amp; QR STL Generator</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=11" />
+  <link rel="stylesheet" href="styles.css?v=12" />
   <script type="importmap">
   {
     "imports": {
@@ -19,6 +19,7 @@
   </script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/clipper-lib@6.4.2/clipper.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -74,7 +75,7 @@
 
         <section class="card">
           <div class="card-header">
-            <h2>1. Maze Type, Seed &amp; Goal</h2>
+            <h2>1. Maze Seed &amp; Goal</h2>
           </div>
 
           <div class="seed-row">
@@ -91,11 +92,6 @@
             <button type="button" id="btnRandomSeed" class="btn btn-secondary">🎲 New Maze</button>
           </div>
 
-          <div class="segmented-pair" role="group" aria-label="Maze shape">
-            <button type="button" class="mode-btn shape-btn active" data-shape="rect">▦ Rectangular</button>
-            <button type="button" class="mode-btn shape-btn" data-shape="polar">◎ Circular</button>
-          </div>
-
           <div class="segmented-pair" role="group" aria-label="Goal mode">
             <button type="button" class="mode-btn goal-btn active" data-goal="center_star">⭐ Central Star</button>
             <button type="button" class="mode-btn goal-btn" data-goal="outer_exit">🚪 Second Exit</button>
@@ -104,12 +100,11 @@
           <div class="preset-chips" aria-label="Quick maze presets">
             <button type="button" class="chip-btn" data-preset="pocket-kids">Pocket Kids</button>
             <button type="button" class="chip-btn active" data-preset="classic-star">Classic Star</button>
-            <button type="button" class="chip-btn" data-preset="circular-star">Circular Star</button>
             <button type="button" class="chip-btn" data-preset="expert-24">Expert 24×24</button>
-            <button type="button" class="chip-btn" data-preset="travel-tether">Travel Tether</button>
             <button type="button" class="chip-btn" data-preset="captive-ball">⚪ Ball Roller</button>
-            <button type="button" class="chip-btn" data-preset="chained-travel">🔗 Chained Travel</button>
             <button type="button" class="chip-btn" data-preset="two-sided-flip">🔄 2-Sided Flip</button>
+            <button type="button" class="chip-btn" data-preset="qr-wall">📱 QR Wall</button>
+            <button type="button" class="chip-btn" data-preset="chained-travel">🔗 Chained Travel</button>
           </div>
         </section>
 
@@ -120,28 +115,16 @@
           </div>
 
           <div class="control-group compact">
-            <label for="inp-widthMm">
-              <span id="lbl-widthMm">Width (mm)</span>
-              <span class="val" id="val-widthMm">120 mm</span>
+            <label for="inp-sizeMm">
+              <span>Square Size (mm)</span>
+              <span class="val" id="val-sizeMm">120 mm</span>
             </label>
-            <input type="range" id="inp-widthMm" min="50" max="210" step="1" value="120" />
-          </div>
-
-          <div id="depthControlGroup" class="control-group compact">
-            <label for="inp-depthMm">
-              <span>Depth (mm)</span>
-              <span class="val" id="val-depthMm">120 mm</span>
-            </label>
-            <input type="range" id="inp-depthMm" min="50" max="210" step="1" value="120" />
-            <label class="toggle-inline">
-              <input type="checkbox" id="chkSquareLock" checked />
-              <span>🔒 Keep Square</span>
-            </label>
+            <input type="range" id="inp-sizeMm" min="50" max="210" step="1" value="120" />
           </div>
 
           <div class="control-group compact">
             <label for="inp-complexity">
-              <span id="lbl-complexity">Complexity (Cells)</span>
+              <span>Complexity (Cells)</span>
               <span class="val" id="val-complexity">14 cells</span>
             </label>
             <input type="range" id="inp-complexity" min="5" max="32" step="1" value="14" />
@@ -154,6 +137,14 @@
             </label>
             <input type="range" id="inp-braidPct" min="0" max="35" step="5" value="0" />
             <small class="hint">Removes some dead ends to create alternate loops &amp; paths.</small>
+          </div>
+
+          <div id="entrancePosGroup" class="control-group compact">
+            <label for="selEntrancePos"><span>Entrance / Exit Placement</span></label>
+            <select id="selEntrancePos">
+              <option value="bottom_center">Bottom Center (Top Center Exit)</option>
+              <option value="corners">Opposite Corners</option>
+            </select>
           </div>
         </section>
 
@@ -246,96 +237,38 @@
       <!-- Right Sidebar: Walls, Goal Details & Tracing Stylus -->
       <aside id="panelRight" class="panel panel-right">
         <div class="mobile-sheet-header">
-          <strong>⚙️ Walls, Goal &amp; Stylus</strong>
+          <strong>⚙️ QR, Ball &amp; Stylus</strong>
           <button type="button" class="sheet-close-btn" data-close-sheet>✕ Done</button>
         </div>
 
-        <!-- 1. Walls & Base Floor -->
+        <!-- 1. Side-Wall QR Code -->
         <section class="card">
           <div class="card-header">
-            <h2>🧱 Walls &amp; Base Floor</h2>
-            <button id="btnResetAll" class="btn-link" type="button" title="Reset wall, goal, and stylus settings to defaults">Reset Defaults</button>
-          </div>
-
-          <div class="control-row">
-            <div class="control-group">
-              <label for="inp-wallHeightMm">
-                <span>Wall Height</span>
-                <span class="val" id="val-wallHeightMm">4.0 mm</span>
-              </label>
-              <input type="range" id="inp-wallHeightMm" min="1.5" max="16" step="0.5" value="4.0" />
-            </div>
-            <div class="control-group">
-              <label for="inp-wallThicknessMm">
-                <span>Wall Thickness</span>
-                <span class="val" id="val-wallThicknessMm">1.6 mm</span>
-              </label>
-              <input type="range" id="inp-wallThicknessMm" min="0.8" max="4.0" step="0.1" value="1.6" />
+            <h2>📱 Side-Wall QR Code</h2>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="badge-pill" id="qrBadge">Off</span>
+              <button id="btnResetAll" class="btn-link" type="button" title="Reset options to defaults">Reset Defaults</button>
             </div>
           </div>
-
-          <div class="control-row">
-            <div class="control-group">
-              <label for="inp-outerWallExtraMm">
-                <span>Outer Rim +</span>
-                <span class="val" id="val-outerWallExtraMm">+0.6 mm</span>
-              </label>
-              <input type="range" id="inp-outerWallExtraMm" min="0" max="2.4" step="0.2" value="0.6" />
-            </div>
-            <div class="control-group">
-              <label for="inp-baseHeightMm">
-                <span>Base Floor</span>
-                <span class="val" id="val-baseHeightMm">2.0 mm</span>
-              </label>
-              <input type="range" id="inp-baseHeightMm" min="1.0" max="5.0" step="0.2" value="2.0" />
-            </div>
-          </div>
-
-          <div class="control-row">
-            <div class="control-group">
-              <label for="selWallJoin"><span>Wall Corners</span></label>
-              <select id="selWallJoin">
-                <option value="round">Rounded Smooth</option>
-                <option value="square">Crisp Square</option>
-              </select>
-            </div>
-            <div class="control-group">
-              <label for="selHangingLoop"><span>Tether / Hang</span></label>
-              <select id="selHangingLoop">
-                <option value="none">None (Pure Flat)</option>
-                <option value="top_left">Top-Left Eyelet</option>
-                <option value="top_center">Top-Center Eyelet</option>
-                <option value="bottom_left">Bottom-Left Eyelet</option>
-              </select>
-            </div>
+          <label class="toggle-inline">
+            <input type="checkbox" id="chkQrCode" />
+            <span>Embed Debossed QR Code in Left Wall</span>
+          </label>
+          <div id="qrControlsGroup" class="controls-body disabled">
+            <small class="hint" id="qrFitHint">Thickens the left outer wall to deboss a scannable QR code linking back to this exact maze configuration (seed &amp; maze options only; excludes stylus &amp; chain).</small>
+            <input
+              type="text"
+              id="qrUrlPreview"
+              class="qr-url-preview"
+              readonly
+              aria-label="Encoded QR link URL"
+              value=""
+              placeholder="Enable QR code to preview encoded URL"
+            />
           </div>
         </section>
 
-        <!-- 2. Entrance & Goal Details -->
-        <section class="card">
-          <div class="card-header">
-            <h2>⭐ Entrance &amp; Goal Details</h2>
-          </div>
-
-          <div id="entrancePosGroup" class="control-group">
-            <label for="selEntrancePos"><span>Entrance / Exit Placement</span></label>
-            <select id="selEntrancePos">
-              <option value="bottom_center">Bottom Center (Top Center Exit)</option>
-              <option value="corners">Opposite Corners</option>
-            </select>
-          </div>
-
-          <div class="control-group">
-            <label for="inp-markerRaiseMm">
-              <span>Star &amp; Arrow Marker Height</span>
-              <span class="val" id="val-markerRaiseMm">+1.2 mm</span>
-            </label>
-            <input type="range" id="inp-markerRaiseMm" min="0.4" max="3.0" step="0.1" value="1.2" />
-            <small class="hint">Threshold arrows align directly with the open doorways outside the maze perimeter.</small>
-          </div>
-        </section>
-
-        <!-- 3. Captive Rolling Ball -->
+        <!-- 2. Captive Rolling Ball -->
         <section class="card">
           <div class="card-header">
             <h2>⚪ Captive Rolling Ball</h2>
@@ -346,14 +279,7 @@
             <span>Print-in-Place Ball &amp; 45° Retaining Lip</span>
           </label>
           <div id="ballControlsGroup" class="controls-body disabled">
-            <div class="control-group">
-              <label for="inp-ballClearanceMm">
-                <span>Release Clearance (Z-Gap)</span>
-                <span class="val" id="val-ballClearanceMm">0.22 mm</span>
-              </label>
-              <input type="range" id="inp-ballClearanceMm" min="0.16" max="0.40" step="0.02" value="0.22" />
-              <small class="hint" id="ballFitHint">Rectangular / Square mazes only. Embeds a support-free ball at Start under a constant-width 45° retaining slot &amp; Star Window.</small>
-            </div>
+            <small class="hint" id="ballFitHint">Embeds a support-free ball at Start under a constant-width 45° retaining slot &amp; Star Window (fixed 0.22 mm Z-gap).</small>
           </div>
           <label class="toggle-inline">
             <input type="checkbox" id="chkTwoSided" />
@@ -470,16 +396,16 @@
           <div class="intro-feat">
             <div class="intro-feat-head">
               <span class="intro-feat-icon">▦</span>
-              <strong>Rectangular &amp; Circular Mazes</strong>
+              <strong>Square Winding Mazes</strong>
             </div>
-            <p>Generate crisp, reproducible mazes from any seed with long winding corridors and optional loops.</p>
+            <p>Generate crisp, reproducible square mazes from any seed with fixed print-tuned walls and optional loops.</p>
           </div>
           <div class="intro-feat">
             <div class="intro-feat-head">
-              <span class="intro-feat-icon">⭐</span>
-              <strong>Central Star or Second Exit</strong>
+              <span class="intro-feat-icon">📱</span>
+              <strong>Side-Wall QR Code Sharing</strong>
             </div>
-            <p>Finish inside a symmetric single-door star sanctuary chamber or exit out the opposite outer rim.</p>
+            <p>Optionally thicken the left outer wall to deboss a scannable QR code linking right back to that exact maze.</p>
           </div>
           <div class="intro-feat">
             <div class="intro-feat-head">
@@ -501,9 +427,9 @@
       <section class="intro-section intro-steps">
         <h3>How to Use It</h3>
         <ol>
-          <li><span><strong>Choose shape &amp; goal:</strong> Pick rectangular or circular, central star or exit, and roll a seed.</span></li>
-          <li><span><strong>Tune dimensions &amp; walls:</strong> Set footprint, complexity, wall height, wall thickness, and base floor.</span></li>
-          <li><span><strong>Check the stylus fit:</strong> Preview the side-by-side stylus and toggle the solution ribbon if needed.</span></li>
+          <li><span><strong>Choose seed &amp; goal:</strong> Pick Central Star or Second Exit, adjust size, complexity, loops, and entrance.</span></li>
+          <li><span><strong>Add optional features:</strong> Enable the side-wall QR code, captive rolling ball, or 2-sided flip maze.</span></li>
+          <li><span><strong>Check the stylus fit:</strong> Preview the side-by-side stylus (or optional one-pass tether chain) and solution ribbon.</span></li>
           <li><span><strong>Download &amp; print:</strong> Export Maze STL, Stylus STL, or the full multi-color ZIP with print guide.</span></li>
         </ol>
       </section>
@@ -528,12 +454,13 @@
       <li><a href="https://github.com/mrdoob/three.js" target="_blank" rel="noopener noreferrer">Three.js</a> (3D WebGL rendering &amp; geometry utilities)</li>
       <li><a href="https://sourceforge.net/projects/jsclipper/" target="_blank" rel="noopener noreferrer">Javascript Clipper</a> (2D polygon booleans &amp; wall offsetting)</li>
       <li><a href="https://github.com/Stuk/jszip" target="_blank" rel="noopener noreferrer">JSZip</a> (Multi-part AMS/MMU ZIP exports)</li>
+      <li><a href="https://github.com/kazuhikoarase/qrcode-generator" target="_blank" rel="noopener noreferrer">qrcode-generator</a> (MIT — side-wall QR code matrix generation)</li>
       <li><a href="https://fonts.google.com/specimen/Inter" target="_blank" rel="noopener noreferrer">Inter</a> (UI typography via Google Fonts)</li>
     </ul>
     <p>Project license: <a href="https://github.com/jjnguy/printable-mazes/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GNU General Public License v3.0 (GPL-3.0)</a></p>
     <form method="dialog"><button class="btn btn-secondary" type="submit">Close</button></form>
   </dialog>
 
-  <script type="module" src="app.js?v=11"></script>
+  <script type="module" src="app.js?v=12"></script>
 </body>
 </html>
