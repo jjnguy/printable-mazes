@@ -4,8 +4,8 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph } from './mazeAlgorithms.js?v=15';
-import { buildCanonicalQrUrl, generateQrMatrix } from './qrCode.js?v=15';
+import { generateRectMazeGraph } from './mazeAlgorithms.js?v=16';
+import { buildCanonicalQrUrl, generateQrMatrix } from './qrCode.js?v=16';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -428,6 +428,24 @@ function makeRoundedRectPoly(x0, y0, x1, y1, radius, cornerSegs = 6) {
       pts.push({ x: c.cx + r * Math.cos(a), y: c.cy + r * Math.sin(a) });
     }
   }
+  return pts;
+}
+
+function makeSouthRoundedRectPoly(x0, y0, x1, y1, radius, cornerSegs = 6) {
+  const r = Math.max(0, Math.min(radius, (x1 - x0) * 0.48, (y1 - y0) * 0.48));
+  if (r < 0.05) return makeRectPoly(x0, y0, x1, y1);
+  const pts = [];
+  // CCW starting from South-West corner arc, ending with flat straight North edge (x1,y1)->(x0,y1)
+  for (let i = 0; i <= cornerSegs; i++) {
+    const a = Math.PI + (Math.PI * 0.5 * i) / cornerSegs;
+    pts.push({ x: x0 + r + r * Math.cos(a), y: y0 + r + r * Math.sin(a) });
+  }
+  for (let i = 0; i <= cornerSegs; i++) {
+    const a = -Math.PI * 0.5 + (Math.PI * 0.5 * i) / cornerSegs;
+    pts.push({ x: x1 - r + r * Math.cos(a), y: y0 + r + r * Math.sin(a) });
+  }
+  pts.push({ x: x1, y: y1 });
+  pts.push({ x: x0, y: y1 });
   return pts;
 }
 
@@ -1057,19 +1075,23 @@ export function buildMazePrintModel(cfg = {}) {
     const bayHalfW = Number((pocketHalfW + T_out).toFixed(3));
     const southExt = Number(Math.max(0, -D * 0.5 - bayOuterYMin).toFixed(3));
 
-    southTabPoly = makeRoundedRectPoly(
+    const rBay = Math.min(3.4, bayHalfW * 0.45, (yPocketTop - bayOuterYMin) * 0.42);
+    const rCav = Math.max(0, Math.min(rBay - T_out, pocketHalfW * 0.30));
+    southTabPoly = makeSouthRoundedRectPoly(
       entCx - bayHalfW,
       bayOuterYMin,
       entCx + bayHalfW,
-      yPocketTop + 0.6,
-      Math.min(3.8, bayHalfW * 0.48),
+      yPocketTop,
+      rBay,
       6
     );
-    const pocketCavityPoly = makeRectPoly(
+    const pocketCavityPoly = makeSouthRoundedRectPoly(
       entCx - pocketHalfW,
       yPocketMin,
       entCx + pocketHalfW,
-      yPocketTop + 0.35
+      yPocketTop + 0.5,
+      rCav,
+      6
     );
     const pocketShellPaths = clipperExecutePaths(
       CL.ClipType.ctDifference,
@@ -1281,6 +1303,13 @@ export function buildMazePrintModel(cfg = {}) {
       qrMetrics,
       ballMetrics,
       solutionPoints3D,
+      _auditGeometry: {
+        playableA: playableAreaPaths,
+        wallA: wallPaths,
+        playableB: playableAreaPathsB,
+        wallB: wallPathsB,
+        openEdgesA
+      },
       stats: {
         widthMm: graph.totalWidthMm,
         mazeSizeMm: S,
@@ -1414,6 +1443,11 @@ export function buildMazePrintModel(cfg = {}) {
     qrMetrics,
     ballMetrics,
     solutionPoints3D,
+    _auditGeometry: {
+      playableA: playableAreaPaths,
+      wallA: wallPaths,
+      openEdgesA
+    },
     stats: {
       widthMm: graph.totalWidthMm,
       mazeSizeMm: S,
@@ -1568,21 +1602,44 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
   const roundJoins = true;
   const twoSided = Boolean(graph.twoSided);
   const captiveBall = Boolean((cfg.captiveBall || twoSided) && mazeModel.ballMetrics);
+  const auditGeo = mazeModel._auditGeometry || null;
+
+  const isPocketConnected = (paths) => {
+    const sp = graph.startPocket;
+    if (!captiveBall || !sp) return true;
+    const isls = extractLargeIslands(paths);
+    const iPkt = findIslandAtPoint(isls, sp.cx, sp.cy);
+    const iStart = findIslandAtPoint(isls, graph.ballStartPos.x, graph.ballStartPos.y);
+    return iPkt >= 0 && iPkt === iStart;
+  };
 
   if (twoSided) {
-    const W = graph.widthMm;
-    const D = graph.depthMm;
-    let playableA = toClipperPaths([makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out)]);
-    const playableB = playableA;
-    let wallA = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(graph.wallSegments.map((s) => makeThickSegmentPoly(s.x0, s.y0, s.x1, s.y1, s.thickness, roundJoins, 8))));
-    const wallB = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths((graph.wallSegmentsB || []).map((s) => makeThickSegmentPoly(s.x0, s.y0, s.x1, s.y1, s.thickness, roundJoins, 8))));
-    let openEdgesA = graph.openEdges;
-    if (captiveBall && graph.startPocket) {
-      const sp = graph.startPocket;
-      const pocketPoly = toClipperPaths([makeRectPoly(sp.xMin, sp.yMin, sp.xMax, sp.yMax + 0.35)]);
-      playableA = clipperExecutePaths(CL.ClipType.ctUnion, playableA, pocketPoly);
-      wallA = clipperExecutePaths(CL.ClipType.ctDifference, wallA, pocketPoly);
-      openEdgesA = [...graph.openEdges, { x0: graph.ballStartPos.x, y0: graph.ballStartPos.y, x1: sp.cx, y1: sp.cy }];
+    let playableA;
+    let playableB;
+    let wallA;
+    let wallB;
+    let openEdgesA;
+    if (auditGeo) {
+      playableA = auditGeo.playableA;
+      playableB = auditGeo.playableB;
+      wallA = auditGeo.wallA;
+      wallB = auditGeo.wallB;
+      openEdgesA = auditGeo.openEdgesA;
+    } else {
+      const W = graph.widthMm;
+      const D = graph.depthMm;
+      playableA = toClipperPaths([makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out)]);
+      playableB = playableA;
+      wallA = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(graph.wallSegments.map((s) => makeThickSegmentPoly(s.x0, s.y0, s.x1, s.y1, s.thickness, roundJoins, 8))));
+      wallB = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths((graph.wallSegmentsB || []).map((s) => makeThickSegmentPoly(s.x0, s.y0, s.x1, s.y1, s.thickness, roundJoins, 8))));
+      openEdgesA = graph.openEdges;
+      if (captiveBall && graph.startPocket) {
+        const sp = graph.startPocket;
+        const pocketPoly = toClipperPaths([makeRectPoly(sp.xMin, sp.yMin, sp.xMax, sp.yMax + 0.5)]);
+        playableA = clipperExecutePaths(CL.ClipType.ctUnion, playableA, pocketPoly);
+        wallA = clipperExecutePaths(CL.ClipType.ctDifference, wallA, pocketPoly);
+        openEdgesA = [...graph.openEdges, { x0: graph.ballStartPos.x, y0: graph.ballStartPos.y, x1: sp.cx, y1: sp.cy }];
+      }
     }
 
     const corrA = clipperExecutePaths(CL.ClipType.ctDifference, playableA, wallA);
@@ -1607,6 +1664,11 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
     const escapeAreaA = totalPathsAreaMm2(clipperOffsetPaths(slotA, -escapeRadius, CL.JoinType.jtRound));
     const escapeAreaB = totalPathsAreaMm2(clipperOffsetPaths(slotB, -escapeRadius, CL.JoinType.jtRound));
     const ballTrappedEverywhereOk = escapeAreaA < 0.01 && escapeAreaB < 0.01;
+    const pocketReachableOk =
+      isPocketConnected(corrA) &&
+      isPocketConnected(ballA) &&
+      isPocketConnected(slotA) &&
+      isPocketConnected(styA);
 
     const halfHoleX = Math.max(1.5, (graph.channelW_x - 0.08) * 0.5);
     const halfHoleY = Math.max(1.5, (graph.channelW_y - 0.08) * 0.5);
@@ -1631,6 +1693,7 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
     const ok =
       portalsInsideCorridorsOk &&
       ballTrappedEverywhereOk &&
+      pocketReachableOk &&
       corridorIslands === 1 &&
       slotIslands === 1 &&
       ballPassableIslands === 1 &&
@@ -1643,22 +1706,32 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
       stylusPassableIslands,
       portalsInsideCorridorsOk,
       ballTrappedEverywhereOk,
+      pocketReachableOk,
       ok
     };
   }
 
-  const W = graph.widthMm;
-  const D = graph.depthMm;
-  let playablePaths = toClipperPaths([makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out)]);
-  const wallPolys = graph.wallSegments.map((seg) => makeThickSegmentPoly(seg.x0, seg.y0, seg.x1, seg.y1, seg.thickness, roundJoins, 8));
-  let wallPaths = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
-  let openEdgesAudit = graph.openEdges;
-  if (captiveBall && graph.startPocket) {
-    const sp = graph.startPocket;
-    const pocketPoly = toClipperPaths([makeRectPoly(sp.xMin, sp.yMin, sp.xMax, sp.yMax + 0.35)]);
-    playablePaths = clipperExecutePaths(CL.ClipType.ctUnion, playablePaths, pocketPoly);
-    wallPaths = clipperExecutePaths(CL.ClipType.ctDifference, wallPaths, pocketPoly);
-    openEdgesAudit = [...graph.openEdges, { x0: graph.ballStartPos.x, y0: graph.ballStartPos.y, x1: sp.cx, y1: sp.cy }];
+  let playablePaths;
+  let wallPaths;
+  let openEdgesAudit;
+  if (auditGeo) {
+    playablePaths = auditGeo.playableA;
+    wallPaths = auditGeo.wallA;
+    openEdgesAudit = auditGeo.openEdgesA;
+  } else {
+    const W = graph.widthMm;
+    const D = graph.depthMm;
+    playablePaths = toClipperPaths([makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out)]);
+    const wallPolys = graph.wallSegments.map((seg) => makeThickSegmentPoly(seg.x0, seg.y0, seg.x1, seg.y1, seg.thickness, roundJoins, 8));
+    wallPaths = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
+    openEdgesAudit = graph.openEdges;
+    if (captiveBall && graph.startPocket) {
+      const sp = graph.startPocket;
+      const pocketPoly = toClipperPaths([makeRectPoly(sp.xMin, sp.yMin, sp.xMax, sp.yMax + 0.5)]);
+      playablePaths = clipperExecutePaths(CL.ClipType.ctUnion, playablePaths, pocketPoly);
+      wallPaths = clipperExecutePaths(CL.ClipType.ctDifference, wallPaths, pocketPoly);
+      openEdgesAudit = [...graph.openEdges, { x0: graph.ballStartPos.x, y0: graph.ballStartPos.y, x1: sp.cx, y1: sp.cy }];
+    }
   }
 
   const corridorPaths = clipperExecutePaths(CL.ClipType.ctDifference, playablePaths, wallPaths);
@@ -1667,6 +1740,7 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
   let slotIslands = null;
   let ballPassableIslands = null;
   let ballTrappedEverywhereOk = true;
+  let pocketReachableOk = true;
   let stylusPassableIslands = 0;
   if (captiveBall) {
     const bm = mazeModel.ballMetrics;
@@ -1682,9 +1756,13 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
     ballTrappedEverywhereOk = totalPathsAreaMm2(clipperOffsetPaths(slotPaths, -escapeRadius, CL.JoinType.jtRound)) < 0.01;
     const ballPaths = clipperOffsetPaths(corridorPaths, -(bm.ballRadiusMm + 0.10), CL.JoinType.jtRound);
     ballPassableIslands = countSolidIslands(ballPaths);
-    stylusPassableIslands = countSolidIslands(
-      clipperOffsetPaths(slotPaths, -(stylusModel.metrics.tipDiameterMm * 0.5 + 0.08), CL.JoinType.jtRound)
-    );
+    const stylusPaths = clipperOffsetPaths(slotPaths, -(stylusModel.metrics.tipDiameterMm * 0.5 + 0.08), CL.JoinType.jtRound);
+    stylusPassableIslands = countSolidIslands(stylusPaths);
+    pocketReachableOk =
+      isPocketConnected(corridorPaths) &&
+      isPocketConnected(ballPaths) &&
+      isPocketConnected(slotPaths) &&
+      isPocketConnected(stylusPaths);
   } else {
     stylusPassableIslands = countSolidIslands(
       clipperOffsetPaths(corridorPaths, -(stylusModel.metrics.tipDiameterMm * 0.5 + 0.08), CL.JoinType.jtRound)
@@ -1694,9 +1772,10 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
   const ok =
     corridorIslands === 1 &&
     stylusPassableIslands === 1 &&
+    pocketReachableOk &&
     (!captiveBall || (slotIslands === 1 && ballPassableIslands === 1 && ballTrappedEverywhereOk));
 
-  return { corridorIslands, slotIslands, ballPassableIslands, stylusPassableIslands, ballTrappedEverywhereOk, ok };
+  return { corridorIslands, slotIslands, ballPassableIslands, stylusPassableIslands, ballTrappedEverywhereOk, pocketReachableOk, ok };
 }
 
 /* ============================================================================
