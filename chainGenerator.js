@@ -307,60 +307,6 @@ function isSouthXValid(xEnd, halfL, xMin, xMax, keepouts) {
   return true;
 }
 
-function computeHangingLoopCircle(mazeGraph, hangingLoop) {
-  if (!hangingLoop || hangingLoop === 'none') return null;
-  const outerR = 5.6;
-
-  if (mazeGraph.shape === 'rect') {
-    const W = mazeGraph.widthMm;
-    const D = mazeGraph.depthMm;
-    let cx = 0;
-    let cy = D * 0.5 + 3.1;
-
-    if (hangingLoop === 'top_left') {
-      cx = -W * 0.5 + Math.max(11, outerR + 3.5);
-      cy = D * 0.5 + 3.1;
-    } else if (hangingLoop === 'top_center') {
-      if (mazeGraph.exitDoorway && mazeGraph.entrancePos !== 'corners') {
-        const halfTab = Math.max(2.9, Math.min(5.25, (mazeGraph.exitDoorway.w + 2.8) * 0.5));
-        cx = Math.max(-W * 0.5 + outerR + 1.5, mazeGraph.exitDoorway.cx - (halfTab + outerR + 3.2));
-      } else {
-        cx = 0;
-      }
-      cy = D * 0.5 + 3.1;
-    } else if (hangingLoop === 'bottom_left') {
-      if (mazeGraph.entrancePos === 'corners') {
-        const halfTab = Math.max(2.9, Math.min(5.25, ((mazeGraph.entranceDoorway?.w || 6) + 2.8) * 0.5));
-        cx = Math.min(W * 0.5 - outerR - 1.5, (mazeGraph.entranceDoorway?.cx || 0) + halfTab + outerR + 3.2);
-      } else {
-        cx = -W * 0.5 + Math.max(11, outerR + 3.5);
-      }
-      cy = -D * 0.5 - 3.1;
-    } else {
-      return null;
-    }
-    return { cx, cy, outerR };
-  }
-
-  const R = mazeGraph.outerRadiusMm + 3.1;
-  let angle = Math.PI * 0.5;
-  if (hangingLoop === 'top_left') {
-    angle = Math.PI * 0.75;
-  } else if (hangingLoop === 'top_center') {
-    if (mazeGraph.exitDoorway) {
-      const minArcSep = 12.5;
-      angle = mazeGraph.exitDoorway.theta + minArcSep / Math.max(20, mazeGraph.outerRadiusMm);
-    } else {
-      angle = Math.PI * 0.5;
-    }
-  } else if (hangingLoop === 'bottom_left') {
-    angle = Math.PI * 1.25;
-  } else {
-    return null;
-  }
-  return { cx: R * Math.cos(angle), cy: R * Math.sin(angle), outerR };
-}
-
 function sampleChainTrackAt(rawS, p) {
   const { totalLen, anchorSide, Rc, xSty, xWest, yStart, yTop, yBot } = p;
   let s = Math.max(0, Math.min(totalLen, rawS));
@@ -572,7 +518,7 @@ function buildChainTrack(mazeGraph, stylusMetrics, cfg, metrics) {
   const minY = anchorSide === 'south'
     ? Math.min(styNegY, yBot - metrics.nB_out, -D * 0.5 - tabPad)
     : Math.min(styNegY, yEnd - metrics.halfL, -D * 0.5 - tabPad);
-  const maxY = Math.max(yTop + metrics.nB_out, D * 0.5 + (mazeGraph.exitDoorway ? tabPad : 0));
+  const maxY = Math.max(yTop + metrics.nB_out, D * 0.5);
   const onePassFootprint = {
     minX: Number(minX.toFixed(2)),
     maxX: Number(maxX.toFixed(2)),
@@ -716,9 +662,6 @@ export function measureChainClearances(linkFrames, mazeGraph, m, cfg = {}) {
       let dist = Math.hypot(dx, dy);
       if (mazeGraph.entranceDoorway && Math.abs(px - mazeGraph.entranceDoorway.cx) <= 5.5 && py < -D * 0.5) {
         dist = Math.min(dist, Math.max(0, -D * 0.5 - tabPad - py));
-      }
-      if (mazeGraph.exitDoorway && Math.abs(px - mazeGraph.exitDoorway.cx) <= 5.5 && py > D * 0.5) {
-        dist = Math.min(dist, Math.max(0, py - (D * 0.5 + tabPad)));
       }
       minMazeClearanceMm = Math.min(minMazeClearanceMm, dist);
     }

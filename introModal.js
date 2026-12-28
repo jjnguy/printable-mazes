@@ -14,7 +14,6 @@ export const INTRO_EXAMPLES = [
       cfg: {
         sizeMm: 120,
         complexity: 14,
-        goalMode: 'center_star',
         braidPct: 0,
         entrancePos: 'bottom_center',
         captiveBall: false,
@@ -37,7 +36,6 @@ export const INTRO_EXAMPLES = [
       cfg: {
         sizeMm: 125,
         complexity: 12,
-        goalMode: 'center_star',
         braidPct: 0,
         entrancePos: 'bottom_center',
         captiveBall: true,
@@ -60,7 +58,6 @@ export const INTRO_EXAMPLES = [
       cfg: {
         sizeMm: 120,
         complexity: 12,
-        goalMode: 'center_star',
         braidPct: 0,
         entrancePos: 'bottom_center',
         captiveBall: false,

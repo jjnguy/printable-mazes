@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=12" />
+  <link rel="stylesheet" href="styles.css?v=13" />
   <script type="importmap">
   {
     "imports": {
@@ -69,13 +69,13 @@
       <!-- Left Sidebar: Maze Type, Size/Complexity & Stats -->
       <aside id="panelLeft" class="panel panel-left">
         <div class="mobile-sheet-header">
-          <strong>🌀 Maze Type, Size &amp; Goal</strong>
+          <strong>🌀 Maze Seed &amp; Size</strong>
           <button type="button" class="sheet-close-btn" data-close-sheet>✕ Done</button>
         </div>
 
         <section class="card">
           <div class="card-header">
-            <h2>1. Maze Seed &amp; Goal</h2>
+            <h2>1. Maze Seed &amp; Presets</h2>
           </div>
 
           <div class="seed-row">
@@ -90,11 +90,6 @@
               placeholder="Seed..."
             />
             <button type="button" id="btnRandomSeed" class="btn btn-secondary">🎲 New Maze</button>
-          </div>
-
-          <div class="segmented-pair" role="group" aria-label="Goal mode">
-            <button type="button" class="mode-btn goal-btn active" data-goal="center_star">⭐ Central Star</button>
-            <button type="button" class="mode-btn goal-btn" data-goal="outer_exit">🚪 Second Exit</button>
           </div>
 
           <div class="preset-chips" aria-label="Quick maze presets">
@@ -140,10 +135,10 @@
           </div>
 
           <div id="entrancePosGroup" class="control-group compact">
-            <label for="selEntrancePos"><span>Entrance / Exit Placement</span></label>
+            <label for="selEntrancePos"><span>Entrance Placement</span></label>
             <select id="selEntrancePos">
-              <option value="bottom_center">Bottom Center (Top Center Exit)</option>
-              <option value="corners">Opposite Corners</option>
+              <option value="bottom_center">Bottom Center</option>
+              <option value="corners">Bottom-Left Corner</option>
             </select>
           </div>
         </section>
@@ -188,14 +183,13 @@
         <!-- Mobile Quick Overlay -->
         <div class="mobile-quick-bar">
           <button type="button" id="btnMobileRandom" class="mobile-maze-btn">🎲 New Maze</button>
-          <button type="button" id="btnMobileGoal" class="mobile-maze-btn">⭐ Star</button>
           <button type="button" id="btnMobileSolution" class="mobile-maze-btn">🧭 Solution</button>
         </div>
 
         <!-- Mobile Bottom Drawer Toggle Pills -->
         <div class="mobile-drawer-bar">
           <button type="button" id="btnMobileLeft" class="drawer-pill">
-            🌀 Size &amp; Goal
+            🌀 Maze &amp; Size
           </button>
           <button type="button" id="btnMobileRight" class="drawer-pill drawer-pill-accent">
             ⚙️ Walls &amp; Stylus
@@ -427,7 +421,7 @@
       <section class="intro-section intro-steps">
         <h3>How to Use It</h3>
         <ol>
-          <li><span><strong>Choose seed &amp; goal:</strong> Pick Central Star or Second Exit, adjust size, complexity, loops, and entrance.</span></li>
+          <li><span><strong>Choose seed &amp; size:</strong> Roll a seed, adjust size, complexity, loops, and entrance placement.</span></li>
           <li><span><strong>Add optional features:</strong> Enable the side-wall QR code, captive rolling ball, or 2-sided flip maze.</span></li>
           <li><span><strong>Check the stylus fit:</strong> Preview the side-by-side stylus (or optional one-pass tether chain) and solution ribbon.</span></li>
           <li><span><strong>Download &amp; print:</strong> Export Maze STL, Stylus STL, or the full multi-color ZIP with print guide.</span></li>
@@ -461,6 +455,6 @@
     <form method="dialog"><button class="btn btn-secondary" type="submit">Close</button></form>
   </dialog>
 
-  <script type="module" src="app.js?v=12"></script>
+  <script type="module" src="app.js?v=13"></script>
 </body>
 </html>

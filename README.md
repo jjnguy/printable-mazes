@@ -9,7 +9,7 @@ Once GitHub Pages finishes deploying, the generator is hosted at:
 ## Features
 - **Square Long-Winding Mazes:** Generate deterministic seeded square mazes (50–210 mm, 5–32 cells) with a multi-tendril backtracker, anti-stub scoring, short-stub grafting for extended dead-ends, optional loop braiding, and fixed print-tuned wall dimensions (1.6 mm inner walls, 2.2 mm outer rim, 2.0 mm base floor, 4.0 mm wall height).
 - **Side-Wall Debossed QR Code:** Optionally thicken the left outer wall to deboss a scannable QR code linking right back to the maker website with the exact maze configuration (`?m=...`, seed & maze options only — excludes stylus and chain). Exports a separate `part_qr_inlay.stl` for contrasting AMS/MMU multi-color prints.
-- **Two Goal Modes:** Choose between a Central Star Sanctuary (symmetric raised 5-pointed star inside a single-door chamber) or a Second Outer Exit (bottom-center or opposite corners).
+- **Central Star Sanctuary Goal:** Every maze leads to a symmetric single-door central star sanctuary (raised 5-pointed star floor badge on standard mazes, carved Star Window roof on captive-ball/2-sided mazes) with bottom-center or bottom-left corner entrance placement.
 - **Print-in-Place Captive Rolling Ball & 2-Sided Mode:** Optional captive ball with fixed 0.22 mm Z-gap, support-free 45° retaining lip, constant-width slot, Star Window roof, and coupled 2-sided flip mazes with 1–6 square transfer chutes.
 - **Matching Auto-Fitted Tracing Stylus & Optional Tether Chain:** Generate a matching support-free stylus (kept locally in the app/exports, excluded from QR/share URLs) and optional one-pass Hopf-linked tether chain.
 - **Preview-Only 3D Solution Path Ribbon:** Visualize the solution path of the maze.

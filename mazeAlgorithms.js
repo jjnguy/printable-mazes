@@ -1,6 +1,6 @@
 ﻿// mazeAlgorithms.js
 // Deterministic seeded PRNG, Square maze graph generation,
-// entrance/goal topology ('center_star' | 'outer_exit'), optional loop braiding,
+// Central Star Sanctuary topology, optional loop braiding,
 // and BFS shortest-path solving. Pure ES module (no DOM or Three.js).
 
 /**
@@ -890,7 +890,6 @@ function solveBfs(nodeCount, adjList, openSet, startNode, goalNode) {
  * Generates a square flat maze graph with exact millimeter geometry and static wall specs.
  */
 export function generateRectMazeGraph(params = {}) {
-  const goalMode = params.goalMode === 'outer_exit' ? 'outer_exit' : 'center_star';
   const entrancePos = params.entrancePos === 'corners' ? 'corners' : 'bottom_center';
   const braidPct = clamp(Number(params.braidPct) || 0, 0, 35);
   const seed = String(params.seed ?? '1337');
@@ -940,54 +939,38 @@ export function generateRectMazeGraph(params = {}) {
   let chamberCenter = null;
   let chamberWidthMm = 0;
   let chamberDepthMm = 0;
-  let c0 = -1, c1 = -1, r0 = -1, r1 = -1;
 
-  if (goalMode === 'center_star') {
-    const spanC = captiveBall
-      ? 1
-      : ((cols % 2 === 1 && cols >= 7) ? 3 : (cols >= 5 ? 2 : 1));
-    const spanR = captiveBall
-      ? 1
-      : ((rows % 2 === 1 && rows >= 7) ? 3 : (rows >= 5 ? 2 : 1));
-    c0 = Math.floor((cols - spanC) / 2);
-    c1 = c0 + spanC - 1;
-    r0 = Math.floor((rows - spanR) / 2);
-    r1 = r0 + spanR - 1;
-    for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
-        inChamber[cellId(c, r)] = 1;
-      }
+  const spanC = captiveBall
+    ? 1
+    : ((cols % 2 === 1 && cols >= 7) ? 3 : (cols >= 5 ? 2 : 1));
+  const spanR = captiveBall
+    ? 1
+    : ((rows % 2 === 1 && rows >= 7) ? 3 : (rows >= 5 ? 2 : 1));
+  const c0 = Math.floor((cols - spanC) / 2);
+  const c1 = c0 + spanC - 1;
+  const r0 = Math.floor((rows - spanR) / 2);
+  const r1 = r0 + spanR - 1;
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      inChamber[cellId(c, r)] = 1;
     }
-    const xMin = xLeft + c0 * pitchX;
-    const xMax = xLeft + c1 * pitchX + channelW_x;
-    const yMin = yBottom + r0 * pitchY;
-    const yMax = yBottom + r1 * pitchY + channelW_y;
-    chamberCenter = { x: (xMin + xMax) * 0.5, y: (yMin + yMax) * 0.5 };
-    chamberWidthMm = xMax - xMin;
-    chamberDepthMm = yMax - yMin;
   }
+  const xMin = xLeft + c0 * pitchX;
+  const xMax = xLeft + c1 * pitchX + channelW_x;
+  const yMin = yBottom + r0 * pitchY;
+  const yMax = yBottom + r1 * pitchY + channelW_y;
+  chamberCenter = { x: (xMin + xMax) * 0.5, y: (yMin + yMax) * 0.5 };
+  chamberWidthMm = xMax - xMin;
+  chamberDepthMm = yMax - yMin;
 
   const entranceC = entrancePos === 'corners' ? 0 : Math.floor(cols / 2);
   const entranceR = 0;
   const entranceId = cellId(entranceC, entranceR);
 
-  let exitC = null;
-  let exitR = null;
-  let goalId = -1;
-  let chamberDoorC = -1;
-  let chamberDoorInsideR = -1;
-  let chamberDoorOutsideR = -1;
-
-  if (goalMode === 'outer_exit') {
-    exitC = entrancePos === 'corners' ? cols - 1 : Math.floor((cols - 1) / 2);
-    exitR = rows - 1;
-    goalId = cellId(exitC, exitR);
-  } else {
-    chamberDoorC = Math.floor((c0 + c1) / 2);
-    chamberDoorInsideR = r1 < rows - 1 ? r1 : r0;
-    chamberDoorOutsideR = r1 < rows - 1 ? r1 + 1 : r0 - 1;
-    goalId = cellId(chamberDoorC, chamberDoorInsideR);
-  }
+  const chamberDoorC = Math.floor((c0 + c1) / 2);
+  const chamberDoorInsideR = r1 < rows - 1 ? r1 : r0;
+  const chamberDoorOutsideR = r1 < rows - 1 ? r1 + 1 : r0 - 1;
+  const goalId = cellId(chamberDoorC, chamberDoorInsideR);
 
   if (twoSided) {
     const activeSetA = new Set();
@@ -1019,9 +1002,7 @@ export function generateRectMazeGraph(params = {}) {
       }
     }
 
-    const goalApproachIdB = goalMode === 'center_star'
-      ? cellId(chamberDoorC, chamberDoorOutsideR)
-      : goalId;
+    const goalApproachIdB = cellId(chamberDoorC, chamberDoorOutsideR);
 
     const adjBlock = new Set();
     if (nodeCount >= 25) {
@@ -1030,14 +1011,14 @@ export function generateRectMazeGraph(params = {}) {
     }
     const portalCandidates = [];
     for (let u = 0; u < nodeCount; u++) {
-      if (inChamber[u] || u === entranceId || (goalMode === 'outer_exit' && u === goalId)) continue;
+      if (inChamber[u] || u === entranceId) continue;
       if (adjBlock.has(u)) continue;
       portalCandidates.push(u);
     }
     if (portalCandidates.length < portalCount) {
       portalCandidates.length = 0;
       for (let u = 0; u < nodeCount; u++) {
-        if (!inChamber[u] && u !== entranceId && !(goalMode === 'outer_exit' && u === goalId)) {
+        if (!inChamber[u] && u !== entranceId) {
           portalCandidates.push(u);
         }
       }
@@ -1073,13 +1054,8 @@ export function generateRectMazeGraph(params = {}) {
         const s0 = pickNearestValid(0, clamp(Math.floor(rows / 2) + jit, 0, rows - 1), activeSetB, new Set([goalApproachIdB]));
         return [s0, goalApproachIdB];
       }
-      if (goalMode === 'center_star') {
-        const s0 = pickNearestValid(0, clamp(Math.floor(rows * 0.45) + jit, 0, rows - 1), activeSetB, new Set([goalApproachIdB]));
-        const s1 = pickNearestValid(cols - 1, clamp(Math.floor(rows * 0.55) - jit, 0, rows - 1), activeSetB, new Set([goalApproachIdB, s0]));
-        return [s0, s1, goalApproachIdB];
-      }
       const s0 = pickNearestValid(0, clamp(Math.floor(rows * 0.45) + jit, 0, rows - 1), activeSetB, new Set([goalApproachIdB]));
-      const s1 = pickNearestValid(clamp(Math.floor(cols / 2) + jit, 0, cols - 1), clamp(Math.floor(rows * 0.35), 0, rows - 1), activeSetB, new Set([goalApproachIdB, s0]));
+      const s1 = pickNearestValid(cols - 1, clamp(Math.floor(rows * 0.55) - jit, 0, rows - 1), activeSetB, new Set([goalApproachIdB, s0]));
       return [s0, s1, goalApproachIdB];
     };
 
@@ -1106,14 +1082,12 @@ export function generateRectMazeGraph(params = {}) {
       allowFiveFlips: true
     });
 
-    if (goalMode === 'center_star') {
-      openSetB.add(edgeKey(cellId(chamberDoorC, chamberDoorInsideR), cellId(chamberDoorC, chamberDoorOutsideR)));
-      for (let r = r0; r <= r1; r++) {
-        for (let c = c0; c <= c1; c++) {
-          const u = cellId(c, r);
-          if (c < c1) openSetB.add(edgeKey(u, cellId(c + 1, r)));
-          if (r < r1) openSetB.add(edgeKey(u, cellId(c, r + 1)));
-        }
+    openSetB.add(edgeKey(cellId(chamberDoorC, chamberDoorInsideR), cellId(chamberDoorC, chamberDoorOutsideR)));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const u = cellId(c, r);
+        if (c < c1) openSetB.add(edgeKey(u, cellId(c + 1, r)));
+        if (r < r1) openSetB.add(edgeKey(u, cellId(c, r + 1)));
       }
     }
 
@@ -1174,7 +1148,7 @@ export function generateRectMazeGraph(params = {}) {
       return segs;
     };
     const openEdges = emitRectOpenEdges(openSetA, false);
-    const openEdgesB = emitRectOpenEdges(openSetB, goalMode === 'center_star');
+    const openEdgesB = emitRectOpenEdges(openSetB, true);
 
     const entCenter = cellCenter(entranceC, entranceR);
     const entranceDoorway = {
@@ -1187,20 +1161,6 @@ export function generateRectMazeGraph(params = {}) {
       side: 'south'
     };
 
-    let exitDoorway = null;
-    if (goalMode === 'outer_exit') {
-      const extCenter = cellCenter(exitC, exitR);
-      exitDoorway = {
-        x: xLeft + exitC * pitchX,
-        y: D / 2 - T_out - 0.08,
-        w: channelW_x,
-        h: T_out + 1.28,
-        cx: extCenter.x,
-        cy: D / 2,
-        side: 'north'
-      };
-    }
-
     const portalCells = portalIds.map((id) => {
       const cr = idToCR(id);
       return { id, c: cr.c, r: cr.r, ...cellCenter(cr.c, cr.r) };
@@ -1212,9 +1172,7 @@ export function generateRectMazeGraph(params = {}) {
       const pt = cellCenter(cr.c, cr.r);
       return { x: pt.x, y: pt.y, side: step.side };
     });
-    if (goalMode === 'center_star' && chamberCenter) {
-      solutionWaypointsMm.push({ x: chamberCenter.x, y: chamberCenter.y, side: 'B' });
-    }
+    solutionWaypointsMm.push({ x: chamberCenter.x, y: chamberCenter.y, side: 'B' });
 
     const playableA = new Set();
     const playableB = new Set();
@@ -1233,9 +1191,7 @@ export function generateRectMazeGraph(params = {}) {
       playableB
     );
 
-    const chamberDoorPos = goalMode === 'center_star'
-      ? cellCenter(chamberDoorC, chamberDoorOutsideR)
-      : null;
+    const chamberDoorPos = cellCenter(chamberDoorC, chamberDoorOutsideR);
 
     return {
       shape: 'rect',
@@ -1261,7 +1217,6 @@ export function generateRectMazeGraph(params = {}) {
       yBottom,
       pitchX,
       pitchY,
-      goalMode,
       entrancePos,
       braidPct,
       seed,
@@ -1270,19 +1225,16 @@ export function generateRectMazeGraph(params = {}) {
       openEdges,
       openEdgesB,
       entranceDoorway,
-      exitDoorway,
       chamberCenter,
       chamberWidthMm,
       chamberDepthMm,
       chamberDoorPos,
-      chamberBounds: goalMode === 'center_star'
-        ? {
-            xMin: xLeft + c0 * pitchX,
-            xMax: xLeft + c1 * pitchX + channelW_x,
-            yMin: yBottom + r0 * pitchY,
-            yMax: yBottom + r1 * pitchY + channelW_y
-          }
-        : null,
+      chamberBounds: {
+        xMin: xLeft + c0 * pitchX,
+        xMax: xLeft + c1 * pitchX + channelW_x,
+        yMin: yBottom + r0 * pitchY,
+        yMax: yBottom + r1 * pitchY + channelW_y
+      },
       solutionWaypointsMm,
       solutionSteps: sol.steps
     };
@@ -1320,21 +1272,18 @@ export function generateRectMazeGraph(params = {}) {
   const openSet = buildSpanningTree(activeSet, activeAdj, entranceId, rng);
 
   const braidExclude = new Set([entranceId]);
-  if (goalMode === 'outer_exit') braidExclude.add(goalId);
   applyBraiding(openSet, Array.from(activeSet), activeAdj, braidExclude, braidPct, rng);
 
-  // In center_star mode, open EXACTLY ONE doorway into the central star chamber on its north wall
-  if (goalMode === 'center_star') {
-    const insideDoorId = cellId(chamberDoorC, chamberDoorInsideR);
-    const outsideDoorId = cellId(chamberDoorC, chamberDoorOutsideR);
-    openSet.add(edgeKey(insideDoorId, outsideDoorId));
-    // Connect all interior chamber cells into one open Star Sanctuary
-    for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
-        const u = cellId(c, r);
-        if (c < c1) openSet.add(edgeKey(u, cellId(c + 1, r)));
-        if (r < r1) openSet.add(edgeKey(u, cellId(c, r + 1)));
-      }
+  // Open EXACTLY ONE doorway into the central star chamber on its north wall
+  const insideDoorId = cellId(chamberDoorC, chamberDoorInsideR);
+  const outsideDoorId = cellId(chamberDoorC, chamberDoorOutsideR);
+  openSet.add(edgeKey(insideDoorId, outsideDoorId));
+  // Connect all interior chamber cells into one open Star Sanctuary
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const u = cellId(c, r);
+      if (c < c1) openSet.add(edgeKey(u, cellId(c + 1, r)));
+      if (r < r1) openSet.add(edgeKey(u, cellId(c, r + 1)));
     }
   }
 
@@ -1343,7 +1292,7 @@ export function generateRectMazeGraph(params = {}) {
     for (let c = 0; c < cols; c++) {
       const u = cellId(c, r);
       const pU = cellCenter(c, r);
-      const excl = captiveBall && goalMode === 'center_star';
+      const excl = captiveBall;
       if (c < cols - 1) {
         const v = cellId(c + 1, r);
         if (openSet.has(edgeKey(u, v)) && !(excl && (inChamber[u] || inChamber[v]))) {
@@ -1391,7 +1340,7 @@ export function generateRectMazeGraph(params = {}) {
     }
   }
 
-  // Entrance & optional exit doorway cutouts (penetrate only 0.08mm past outer wall inner face so dense row walls are never nicked)
+  // Entrance doorway cutout (penetrates only 0.08mm past outer wall inner face so dense row walls are never nicked)
   const entCenter = cellCenter(entranceC, entranceR);
   const entranceDoorway = {
     x: xLeft + entranceC * pitchX,
@@ -1402,20 +1351,6 @@ export function generateRectMazeGraph(params = {}) {
     cy: -D / 2,
     side: 'south'
   };
-
-  let exitDoorway = null;
-  if (goalMode === 'outer_exit') {
-    const extCenter = cellCenter(exitC, exitR);
-    exitDoorway = {
-      x: xLeft + exitC * pitchX,
-      y: D / 2 - T_out - 0.08,
-      w: channelW_x,
-      h: T_out + 1.28,
-      cx: extCenter.x,
-      cy: D / 2,
-      side: 'north'
-    };
-  }
 
   const ballStartPos = cellCenter(entranceC, entranceR);
 
@@ -1430,26 +1365,18 @@ export function generateRectMazeGraph(params = {}) {
       const { c, r } = idToCR(bfsPath[i]);
       solutionWaypointsMm.push(cellCenter(c, r));
     }
-    if (goalMode === 'center_star' && chamberCenter) {
-      solutionWaypointsMm.push({ x: chamberCenter.x, y: chamberCenter.y });
-    } else if (goalMode === 'outer_exit' && exitDoorway && !captiveBall) {
-      solutionWaypointsMm.push({ x: exitDoorway.cx, y: D / 2 + 1.5 });
-    }
+    solutionWaypointsMm.push({ x: chamberCenter.x, y: chamberCenter.y });
   }
 
   const solutionSteps = Math.max(0, bfsPath.length - 1);
   const unreachableCells = countUnreachableCells(nodeCount, fullAdj, openSet, entranceId, null);
-  const chamberDoorPos = goalMode === 'center_star'
-    ? cellCenter(chamberDoorC, chamberDoorOutsideR)
-    : null;
-  const chamberBounds = goalMode === 'center_star'
-    ? {
-        xMin: xLeft + c0 * pitchX,
-        xMax: xLeft + c1 * pitchX + channelW_x,
-        yMin: yBottom + r0 * pitchY,
-        yMax: yBottom + r1 * pitchY + channelW_y
-      }
-    : null;
+  const chamberDoorPos = cellCenter(chamberDoorC, chamberDoorOutsideR);
+  const chamberBounds = {
+    xMin: xLeft + c0 * pitchX,
+    xMax: xLeft + c1 * pitchX + channelW_x,
+    yMin: yBottom + r0 * pitchY,
+    yMax: yBottom + r1 * pitchY + channelW_y
+  };
 
   return {
     shape: 'rect',
@@ -1470,14 +1397,12 @@ export function generateRectMazeGraph(params = {}) {
     yBottom,
     pitchX,
     pitchY,
-    goalMode,
     entrancePos,
     braidPct,
     seed,
     wallSegments,
     openEdges,
     entranceDoorway,
-    exitDoorway,
     chamberCenter,
     chamberWidthMm,
     chamberDepthMm,

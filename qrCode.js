@@ -21,7 +21,6 @@ export function encodeMazeToCompactParam(cfg = {}, seed = 'star-42') {
   const twoSided = Boolean(cfg.twoSided);
   const captiveBall = Boolean(cfg.captiveBall || twoSided);
   const flags =
-    (cfg.goalMode === 'outer_exit' ? 1 : 0) |
     (cfg.entrancePos === 'corners' ? 2 : 0) |
     (captiveBall ? 4 : 0) |
     (twoSided ? 8 : 0) |
@@ -72,7 +71,6 @@ export function decodeCompactMazeParam(paramStr) {
     const flags = parts[3] ? parseInt(parts[3], 36) : 0;
     if (!Number.isFinite(flags) || flags < 0) return null;
 
-    const goalMode = (flags & 1) ? 'outer_exit' : 'center_star';
     const entrancePos = (flags & 2) ? 'corners' : 'bottom_center';
     const twoSided = Boolean(flags & 8);
     const captiveBall = Boolean((flags & 4) || twoSided);
@@ -91,7 +89,6 @@ export function decodeCompactMazeParam(paramStr) {
       cfg: {
         sizeMm,
         complexity,
-        goalMode,
         entrancePos,
         braidPct,
         captiveBall,

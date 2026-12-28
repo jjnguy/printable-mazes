@@ -10,15 +10,15 @@ import {
   auditMazeConnectivity,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=12';
+} from './mazeGenerators.js?v=13';
 import {
   encodeMazeToCompactParam,
   decodeCompactMazeParam,
   buildCanonicalQrUrl
-} from './qrCode.js?v=12';
-import { buildStylusModel } from './stylusGenerator.js?v=12';
-import { buildChainModel } from './chainGenerator.js?v=12';
-import { initIntroModal } from './introModal.js?v=12';
+} from './qrCode.js?v=13';
+import { buildStylusModel } from './stylusGenerator.js?v=13';
+import { buildChainModel } from './chainGenerator.js?v=13';
+import { initIntroModal } from './introModal.js?v=13';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -117,7 +117,6 @@ function createDefaultConfig() {
     // Maze config (included in QR / Share URL)
     sizeMm: 120,
     complexity: 14, // cells per side (5..32)
-    goalMode: 'center_star', // 'center_star' | 'outer_exit'
     braidPct: 0,
     entrancePos: 'bottom_center', // 'bottom_center' | 'corners'
     captiveBall: false,
@@ -144,7 +143,6 @@ const PRESETS = {
       ...createDefaultConfig(),
       sizeMm: 85,
       complexity: 8,
-      goalMode: 'center_star',
       stylusLengthMm: 80
     }
   },
@@ -160,7 +158,6 @@ const PRESETS = {
       ...createDefaultConfig(),
       sizeMm: 175,
       complexity: 24,
-      goalMode: 'outer_exit',
       braidPct: 10,
       entrancePos: 'corners',
       stylusTipRatio: 60,
@@ -174,7 +171,6 @@ const PRESETS = {
       ...createDefaultConfig(),
       sizeMm: 125,
       complexity: 12,
-      goalMode: 'center_star',
       captiveBall: true
     }
   },
@@ -185,7 +181,6 @@ const PRESETS = {
       ...createDefaultConfig(),
       sizeMm: 120,
       complexity: 10,
-      goalMode: 'center_star',
       captiveBall: true,
       twoSided: true,
       portalCount: 3
@@ -198,7 +193,6 @@ const PRESETS = {
       ...createDefaultConfig(),
       sizeMm: 120,
       complexity: 12,
-      goalMode: 'center_star',
       qrCode: true
     }
   },
@@ -209,7 +203,6 @@ const PRESETS = {
       ...createDefaultConfig(),
       sizeMm: 105,
       complexity: 10,
-      goalMode: 'center_star',
       stylusLengthMm: 85,
       stylusGripMm: 9.0,
       stylusEyelet: false,
@@ -221,7 +214,6 @@ const PRESETS = {
 };
 
 const VALID_ENUMS = {
-  goalMode: ['center_star', 'outer_exit'],
   entrancePos: ['bottom_center', 'corners'],
   stylusMode: ['flat_wand', 'upright_wand'],
   viewMode: ['studio', 'top', 'layers']
@@ -230,7 +222,6 @@ const VALID_ENUMS = {
 const SHARE_KEY_MAP = [
   ['sizeMm', 'w'],
   ['complexity', 'cx'],
-  ['goalMode', 'gm'],
   ['braidPct', 'br'],
   ['entrancePos', 'ep'],
   ['captiveBall', 'cb'],
@@ -298,7 +289,6 @@ function sanitizeConfigObject(rawCfg) {
   const out = {
     sizeMm: Math.round(clampNum(rawSize, 50, 210, def.sizeMm)),
     complexity: Math.round(clampNum(c.complexity, 5, 32, def.complexity)),
-    goalMode: pick('goalMode'),
     braidPct: Math.round(clampNum(c.braidPct, 0, 35, def.braidPct)),
     entrancePos: pick('entrancePos'),
     captiveBall: typeof c.captiveBall === 'boolean' ? c.captiveBall : def.captiveBall,
@@ -1064,9 +1054,6 @@ function syncUIFromState() {
   const inpSeed = document.getElementById('inpSeed');
   if (inpSeed && inpSeed.value !== state.seed) inpSeed.value = state.seed;
 
-  document.querySelectorAll('.goal-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.goal === c.goalMode);
-  });
   document.querySelectorAll('.chip-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.preset === state.activePreset);
   });
@@ -1078,8 +1065,6 @@ function syncUIFromState() {
   document.getElementById('btnViewTop')?.classList.toggle('active', state.viewMode === 'top');
   document.getElementById('btnViewLayers')?.classList.toggle('active', state.viewMode === 'layers');
 
-  const btnMobileGoal = document.getElementById('btnMobileGoal');
-  if (btnMobileGoal) btnMobileGoal.textContent = c.goalMode === 'center_star' ? '⭐ Star' : '🚪 Exit';
   document.getElementById('btnMobileSolution')?.classList.toggle('active', state.showSolution);
 
   const setSlider = (id, val, fmt) => {
@@ -1275,7 +1260,7 @@ function buildPrintManifest(cfg, mazeStats, stylusMetrics, seed, ballMetrics = n
     '  PRINTABLE MAZES STUDIO — 3D PRINT & FILAMENT SWAP GUIDE',
     '============================================================',
     `Seed:               "${seed}"`,
-    `Shape / Goal:       Square · ${cfg.goalMode === 'center_star' ? 'Central Star Sanctuary' : 'Second Outer Exit'}`,
+    `Shape / Goal:       Square · Central Star Sanctuary`,
     `Extra Loops:        ${cfg.braidPct}% braided loops`,
     `Grid:               ${mazeStats.colsOrRings}`,
     `Maze Footprint:     ${mazeStats.widthMm.toFixed(1)} mm (W) x ${mazeStats.depthMm.toFixed(1)} mm (D)`,
@@ -1440,22 +1425,6 @@ function bindEvents() {
   };
   document.getElementById('btnRandomSeed').addEventListener('click', rollNewMaze);
   document.getElementById('btnMobileRandom').addEventListener('click', rollNewMaze);
-
-  // Goal mode toggle
-  const setGoalMode = (goalMode) => {
-    flushPendingHistoryBeforeDiscreteChange();
-    state.cfg.goalMode = goalMode;
-    state.activePreset = null;
-    syncUIFromState();
-    pushHistorySnapshotNow();
-    rebuildNow(false);
-  };
-  document.querySelectorAll('.goal-btn').forEach((btn) => {
-    btn.addEventListener('click', () => setGoalMode(btn.dataset.goal));
-  });
-  document.getElementById('btnMobileGoal').addEventListener('click', () => {
-    setGoalMode(state.cfg.goalMode === 'center_star' ? 'outer_exit' : 'center_star');
-  });
 
   // Preset chips
   document.querySelectorAll('.chip-btn').forEach((btn) => {
@@ -1701,121 +1670,121 @@ window.__mazeStudioTest = {
     const cases = [
       {
         name: 'sq_star_flat',
-        cfg: { ...createDefaultConfig(), seed: 'test-1', goalMode: 'center_star', complexity: 14, sizeMm: 120, stylusMode: 'flat_wand', stylusEyelet: true }
+        cfg: { ...createDefaultConfig(), seed: 'test-1', complexity: 14, sizeMm: 120, stylusMode: 'flat_wand', stylusEyelet: true }
       },
       {
-        name: 'sq_exit_corners_upright',
-        cfg: { ...createDefaultConfig(), seed: 'test-2', goalMode: 'outer_exit', entrancePos: 'corners', complexity: 10, sizeMm: 90, stylusMode: 'upright_wand' }
+        name: 'sq_corners_upright',
+        cfg: { ...createDefaultConfig(), seed: 'test-2', entrancePos: 'corners', complexity: 10, sizeMm: 90, stylusMode: 'upright_wand' }
       },
       {
         name: 'sq_star_braid',
-        cfg: { ...createDefaultConfig(), seed: 'test-3', goalMode: 'center_star', braidPct: 15, complexity: 15, sizeMm: 130, stylusMode: 'flat_wand', stylusEyelet: false }
+        cfg: { ...createDefaultConfig(), seed: 'test-3', braidPct: 15, complexity: 15, sizeMm: 130, stylusMode: 'flat_wand', stylusEyelet: false }
       },
       {
-        name: 'sq_exit_large',
-        cfg: { ...createDefaultConfig(), seed: 'test-4', goalMode: 'outer_exit', complexity: 18, sizeMm: 150, stylusMode: 'flat_wand', stylusEyelet: true }
+        name: 'sq_large',
+        cfg: { ...createDefaultConfig(), seed: 'test-4', complexity: 18, sizeMm: 150, stylusMode: 'flat_wand', stylusEyelet: true }
       },
       {
         name: 'sq_small_50mm',
-        cfg: { ...createDefaultConfig(), seed: 'test-5', goalMode: 'center_star', complexity: 6, sizeMm: 50, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-5', complexity: 6, sizeMm: 50, stylusMode: 'flat_wand' }
       },
       {
         name: 'sq_wide_210mm',
-        cfg: { ...createDefaultConfig(), seed: 'test-8', goalMode: 'center_star', complexity: 5, sizeMm: 210, stylusTipRatio: 80, stylusLengthMm: 60, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-8', complexity: 5, sizeMm: 210, stylusTipRatio: 80, stylusLengthMm: 60, stylusMode: 'flat_wand' }
       },
       {
         name: 'sq_star_captive_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-cb1', goalMode: 'center_star', captiveBall: true, complexity: 12, sizeMm: 125, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-cb1', captiveBall: true, complexity: 12, sizeMm: 125, stylusMode: 'flat_wand' }
       },
       {
-        name: 'sq_exit_captive_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-cb2', goalMode: 'outer_exit', captiveBall: true, complexity: 10, sizeMm: 110, stylusMode: 'upright_wand' }
+        name: 'sq_captive_ball_upright',
+        cfg: { ...createDefaultConfig(), seed: 'test-cb2', captiveBall: true, complexity: 10, sizeMm: 110, stylusMode: 'upright_wand' }
       },
       {
         name: 'sq_compact_star_captive_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-cb3', goalMode: 'center_star', captiveBall: true, complexity: 6, sizeMm: 70, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-cb3', captiveBall: true, complexity: 6, sizeMm: 70, stylusMode: 'flat_wand' }
       },
       {
         name: 'sq_braided_4way_captive_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-cb4way', goalMode: 'center_star', braidPct: 30, captiveBall: true, complexity: 11, sizeMm: 120, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-cb4way', braidPct: 30, captiveBall: true, complexity: 11, sizeMm: 120, stylusMode: 'flat_wand' }
       },
       {
         name: 'sq_star_chained_flat',
-        cfg: { ...createDefaultConfig(), seed: 'test-ch1', goalMode: 'center_star', stylusChain: true, chainLengthMm: 220, chainClearanceMm: 0.35, complexity: 10, sizeMm: 105, stylusMode: 'flat_wand', stylusLengthMm: 85 }
+        cfg: { ...createDefaultConfig(), seed: 'test-ch1', stylusChain: true, chainLengthMm: 220, chainClearanceMm: 0.35, complexity: 10, sizeMm: 105, stylusMode: 'flat_wand', stylusLengthMm: 85 }
       },
       {
-        name: 'sq_exit_chained_long_ball',
-        cfg: { ...createDefaultConfig(), seed: 'test-ch2', goalMode: 'outer_exit', captiveBall: true, stylusChain: true, chainLengthMm: 280, chainClearanceMm: 0.35, complexity: 10, sizeMm: 110, stylusMode: 'flat_wand', stylusLengthMm: 90 }
+        name: 'sq_chained_long_ball',
+        cfg: { ...createDefaultConfig(), seed: 'test-ch2', captiveBall: true, stylusChain: true, chainLengthMm: 280, chainClearanceMm: 0.35, complexity: 10, sizeMm: 110, stylusMode: 'flat_wand', stylusLengthMm: 90 }
       },
       {
         name: 'sq_chained_upright_compact',
-        cfg: { ...createDefaultConfig(), seed: 'test-ch4', goalMode: 'center_star', stylusChain: true, chainLengthMm: 190, chainClearanceMm: 0.40, complexity: 8, sizeMm: 85, stylusMode: 'upright_wand', stylusLengthMm: 85 }
+        cfg: { ...createDefaultConfig(), seed: 'test-ch4', stylusChain: true, chainLengthMm: 190, chainClearanceMm: 0.40, complexity: 8, sizeMm: 85, stylusMode: 'upright_wand', stylusLengthMm: 85 }
       },
       {
         name: 'sq_star_chained_3side_wrap',
         expectAnchorSide: 'south',
         expectFits220: true,
-        cfg: { ...createDefaultConfig(), seed: 'test-cw1', goalMode: 'center_star', stylusChain: true, chainLengthMm: 340, chainClearanceMm: 0.35, complexity: 10, sizeMm: 105, stylusMode: 'flat_wand', stylusLengthMm: 85 }
+        cfg: { ...createDefaultConfig(), seed: 'test-cw1', stylusChain: true, chainLengthMm: 340, chainClearanceMm: 0.35, complexity: 10, sizeMm: 105, stylusMode: 'flat_wand', stylusLengthMm: 85 }
       },
       {
-        name: 'sq_exit_chained_3side_corners',
+        name: 'sq_chained_3side_corners',
         expectAnchorSide: 'south',
-        cfg: { ...createDefaultConfig(), seed: 'test-cw2', goalMode: 'outer_exit', entrancePos: 'corners', stylusChain: true, chainLengthMm: 400, chainClearanceMm: 0.35, complexity: 11, sizeMm: 120, stylusMode: 'flat_wand', stylusLengthMm: 90 }
+        cfg: { ...createDefaultConfig(), seed: 'test-cw2', entrancePos: 'corners', stylusChain: true, chainLengthMm: 400, chainClearanceMm: 0.35, complexity: 11, sizeMm: 120, stylusMode: 'flat_wand', stylusLengthMm: 90 }
       },
       {
         name: 'sq_chained_max520_overflow',
         expectAnchorSide: 'south',
         expectMinLengthMm: 510,
-        cfg: { ...createDefaultConfig(), seed: 'test-cw4', goalMode: 'center_star', stylusChain: true, chainLengthMm: 520, chainClearanceMm: 0.35, complexity: 10, sizeMm: 110, stylusMode: 'flat_wand', stylusLengthMm: 90 }
+        cfg: { ...createDefaultConfig(), seed: 'test-cw4', stylusChain: true, chainLengthMm: 520, chainClearanceMm: 0.35, complexity: 10, sizeMm: 110, stylusMode: 'flat_wand', stylusLengthMm: 90 }
       },
       {
         name: 'sq_star_twosided_1hole',
         expectFlips: 1,
-        cfg: { ...createDefaultConfig(), seed: 'test-ts1', goalMode: 'center_star', twoSided: true, captiveBall: true, portalCount: 1, complexity: 10, sizeMm: 120, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-ts1', twoSided: true, captiveBall: true, portalCount: 1, complexity: 10, sizeMm: 120, stylusMode: 'flat_wand' }
       },
       {
         name: 'sq_star_twosided_3holes',
         expectFlips: 3,
-        cfg: { ...createDefaultConfig(), seed: 'test-ts2', goalMode: 'center_star', twoSided: true, captiveBall: true, portalCount: 3, complexity: 10, sizeMm: 120, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-ts2', twoSided: true, captiveBall: true, portalCount: 3, complexity: 10, sizeMm: 120, stylusMode: 'flat_wand' }
       },
       {
-        name: 'sq_exit_twosided_4holes_braid',
+        name: 'sq_twosided_4holes_braid',
         expectFlips: 3,
-        cfg: { ...createDefaultConfig(), seed: 'test-ts3', goalMode: 'outer_exit', braidPct: 15, twoSided: true, captiveBall: true, portalCount: 4, complexity: 10, sizeMm: 120, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-ts3', braidPct: 15, twoSided: true, captiveBall: true, portalCount: 4, complexity: 10, sizeMm: 120, stylusMode: 'flat_wand' }
       },
       {
         name: 'sq_star_twosided_5holes',
         expectFlips: 5,
-        cfg: { ...createDefaultConfig(), seed: 'test-ts4', goalMode: 'center_star', twoSided: true, captiveBall: true, portalCount: 5, complexity: 12, sizeMm: 135, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'test-ts4', twoSided: true, captiveBall: true, portalCount: 5, complexity: 12, sizeMm: 135, stylusMode: 'flat_wand' }
       },
       {
         name: 'sq_twosided_chained_3side',
         expectFlips: 3,
         expectAnchorSide: 'south',
         expectFits220: true,
-        cfg: { ...createDefaultConfig(), seed: 'test-ts6', goalMode: 'center_star', twoSided: true, captiveBall: true, portalCount: 3, stylusChain: true, chainLengthMm: 340, chainClearanceMm: 0.35, complexity: 9, sizeMm: 110, stylusMode: 'flat_wand', stylusLengthMm: 85 }
+        cfg: { ...createDefaultConfig(), seed: 'test-ts6', twoSided: true, captiveBall: true, portalCount: 3, stylusChain: true, chainLengthMm: 340, chainClearanceMm: 0.35, complexity: 9, sizeMm: 110, stylusMode: 'flat_wand', stylusLengthMm: 85 }
       },
       {
         name: 'qr_star',
-        cfg: { ...createDefaultConfig(), seed: 'qr-2026', goalMode: 'center_star', complexity: 12, sizeMm: 120, qrCode: true, stylusMode: 'upright_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'qr-2026', complexity: 12, sizeMm: 120, qrCode: true, stylusMode: 'upright_wand' }
       },
       {
         name: 'qr_captive_ball',
-        cfg: { ...createDefaultConfig(), seed: 'qr-ball', goalMode: 'center_star', complexity: 11, sizeMm: 125, captiveBall: true, qrCode: true, stylusMode: 'flat_wand' }
+        cfg: { ...createDefaultConfig(), seed: 'qr-ball', complexity: 11, sizeMm: 125, captiveBall: true, qrCode: true, stylusMode: 'flat_wand' }
       },
       {
         name: 'qr_twosided_3holes',
         expectFlips: 3,
-        cfg: { ...createDefaultConfig(), seed: 'qr-flip3', goalMode: 'center_star', complexity: 10, sizeMm: 120, twoSided: true, captiveBall: true, portalCount: 3, qrCode: true, braidPct: 10 }
+        cfg: { ...createDefaultConfig(), seed: 'qr-flip3', complexity: 10, sizeMm: 120, twoSided: true, captiveBall: true, portalCount: 3, qrCode: true, braidPct: 10 }
       },
       {
         name: 'qr_small_50mm',
-        cfg: { ...createDefaultConfig(), seed: 'qr-50', goalMode: 'outer_exit', entrancePos: 'corners', complexity: 6, sizeMm: 50, qrCode: true }
+        cfg: { ...createDefaultConfig(), seed: 'qr-50', entrancePos: 'corners', complexity: 6, sizeMm: 50, qrCode: true }
       },
       {
         name: 'qr_chained_3side',
         expectAnchorSide: 'south',
-        cfg: { ...createDefaultConfig(), seed: 'qr-ch', goalMode: 'center_star', complexity: 10, sizeMm: 105, qrCode: true, stylusChain: true, chainLengthMm: 380, chainClearanceMm: 0.35, stylusLengthMm: 85 }
+        cfg: { ...createDefaultConfig(), seed: 'qr-ch', complexity: 10, sizeMm: 105, qrCode: true, stylusChain: true, chainLengthMm: 380, chainClearanceMm: 0.35, stylusLengthMm: 85 }
       }
     ];
 
@@ -1898,7 +1867,6 @@ window.__mazeStudioTest = {
             dec.seed === cfg.seed &&
             dec.cfg.sizeMm === cfg.sizeMm &&
             dec.cfg.complexity === cfg.complexity &&
-            dec.cfg.goalMode === cfg.goalMode &&
             dec.cfg.entrancePos === cfg.entrancePos &&
             dec.cfg.braidPct === cfg.braidPct &&
             dec.cfg.captiveBall === Boolean(cfg.captiveBall || cfg.twoSided) &&
@@ -1930,16 +1898,14 @@ window.__mazeStudioTest = {
         (!expectFits220 || chain.metrics.fits220Bed === true) &&
         (!expectMinLengthMm || chain.metrics.actualLengthMm >= expectMinLengthMm)
       );
-      const starGoalReachable =
-        cfg.goalMode !== 'center_star' ||
-        Boolean(
-          maze.graph.chamberCenter &&
-          maze.graph.solutionWaypointsMm.length > 0 &&
-          Math.hypot(
-            maze.graph.solutionWaypointsMm[maze.graph.solutionWaypointsMm.length - 1].x - maze.graph.chamberCenter.x,
-            maze.graph.solutionWaypointsMm[maze.graph.solutionWaypointsMm.length - 1].y - maze.graph.chamberCenter.y
-          ) < 0.2
-        );
+      const starGoalReachable = Boolean(
+        maze.graph.chamberCenter &&
+        maze.graph.solutionWaypointsMm.length > 0 &&
+        Math.hypot(
+          maze.graph.solutionWaypointsMm[maze.graph.solutionWaypointsMm.length - 1].x - maze.graph.chamberCenter.x,
+          maze.graph.solutionWaypointsMm[maze.graph.solutionWaypointsMm.length - 1].y - maze.graph.chamberCenter.y
+        ) < 0.2
+      );
       const connAudit = auditMazeConnectivity(maze, stylus, { ...cfg, captiveBall: effCaptiveBall, twoSided: effTwoSided });
       const zeroDeadSpaceOk = maze.graph.unreachableCells === 0 && connAudit.ok;
       const twoSidedOk = !effTwoSided || Boolean(
@@ -1948,25 +1914,19 @@ window.__mazeStudioTest = {
         (!expectFlips || maze.graph.solutionFlips === expectFlips)
       );
 
-      // Verify entrance (and optional exit) 3D arrow mesh X-center aligns dead-center with the open doorway
+      // Verify entrance 3D arrow mesh X-center aligns dead-center with the open doorway
       let arrowAligned = true;
       let arrowEntranceDeltaMm = 0;
-      let arrowExitDeltaMm = 0;
       if (maze.markerGeo) {
         const pos = maze.markerGeo.attributes.position;
         let sMinX = Infinity, sMaxX = -Infinity;
-        let nMinX = Infinity, nMaxX = -Infinity;
         const southCutoffZ = maze.graph.depthMm * 0.5 - 0.2;
-        const northCutoffZ = -southCutoffZ;
         for (let vi = 0; vi < pos.count; vi++) {
           const vx = pos.getX(vi);
           const vz = pos.getZ(vi);
           if (vz > southCutoffZ) {
             if (vx < sMinX) sMinX = vx;
             if (vx > sMaxX) sMaxX = vx;
-          } else if (vz < northCutoffZ) {
-            if (vx < nMinX) nMinX = vx;
-            if (vx > nMaxX) nMaxX = vx;
           }
         }
         if (Number.isFinite(sMinX)) {
@@ -1974,14 +1934,6 @@ window.__mazeStudioTest = {
           if (arrowEntranceDeltaMm > 0.15) arrowAligned = false;
         } else {
           arrowAligned = false;
-        }
-        if (maze.graph.exitDoorway) {
-          if (Number.isFinite(nMinX)) {
-            arrowExitDeltaMm = Number(Math.abs((nMinX + nMaxX) * 0.5 - maze.graph.exitDoorway.cx).toFixed(3));
-            if (arrowExitDeltaMm > 0.15) arrowAligned = false;
-          } else {
-            arrowAligned = false;
-          }
         }
       }
 
@@ -2020,7 +1972,6 @@ window.__mazeStudioTest = {
         onePassCheck,
         arrowAligned,
         arrowEntranceDeltaMm,
-        arrowExitDeltaMm,
         mazeCheck,
         baseCheck,
         wallCheck,
@@ -2085,7 +2036,6 @@ window.__mazeStudioTest = {
           ...createDefaultConfig(),
           sizeMm: 125,
           complexity: 11,
-          goalMode: 'center_star',
           captiveBall: true,
           qrCode: true
         }
@@ -2101,7 +2051,6 @@ window.__mazeStudioTest = {
           ...createDefaultConfig(),
           sizeMm: 105,
           complexity: 10,
-          goalMode: 'center_star',
           qrCode: true,
           stylusChain: true,
           chainLengthMm: 380,
@@ -2179,7 +2128,6 @@ window.__mazeStudioTest = {
           dec.seed === snap.seed &&
           dec.cfg.sizeMm === snap.cfg.sizeMm &&
           dec.cfg.complexity === snap.cfg.complexity &&
-          dec.cfg.goalMode === snap.cfg.goalMode &&
           dec.cfg.entrancePos === snap.cfg.entrancePos &&
           dec.cfg.braidPct === snap.cfg.braidPct &&
           dec.cfg.captiveBall === Boolean(snap.cfg.captiveBall || snap.cfg.twoSided) &&
@@ -2202,7 +2150,13 @@ window.__mazeStudioTest = {
       // Verify legacy ?c= JSON share links still decode cleanly into square static-wall config
       const legacyPayload = btoa(JSON.stringify({ v: 1, s: 'legacy-1', c: { sh: 'rect', w: 130, cx: 16, gm: 'outer_exit' } })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
       const legacyDecoded = decodeShareParamToSnapshot(legacyPayload);
-      const legacyShareOk = Boolean(legacyDecoded && legacyDecoded.seed === 'legacy-1' && legacyDecoded.cfg.sizeMm === 130 && legacyDecoded.cfg.complexity === 16 && legacyDecoded.cfg.goalMode === 'outer_exit');
+      const legacyShareOk = Boolean(
+        legacyDecoded &&
+        legacyDecoded.seed === 'legacy-1' &&
+        legacyDecoded.cfg.sizeMm === 130 &&
+        legacyDecoded.cfg.complexity === 16 &&
+        !Object.prototype.hasOwnProperty.call(legacyDecoded.cfg, 'goalMode')
+      );
 
       // Verify mobile bottom-sheet drawer open/switch/close toggling
       const pLeft = document.getElementById('panelLeft');

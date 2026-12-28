@@ -4,8 +4,8 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph } from './mazeAlgorithms.js?v=12';
-import { buildCanonicalQrUrl, generateQrMatrix } from './qrCode.js?v=12';
+import { generateRectMazeGraph } from './mazeAlgorithms.js?v=13';
+import { buildCanonicalQrUrl, generateQrMatrix } from './qrCode.js?v=13';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -735,7 +735,6 @@ export function buildMazePrintModel(cfg = {}) {
     cols: cfg.complexity,
     rows: null,
     sizeMm,
-    goalMode: cfg.goalMode,
     entrancePos: cfg.entrancePos,
     braidPct: cfg.braidPct,
     seed: cfg.seed,
@@ -813,16 +812,6 @@ export function buildMazePrintModel(cfg = {}) {
       graph.entranceDoorway.y + graph.entranceDoorway.h
     )
   ];
-  if (graph.exitDoorway) {
-    doorCutouts.push(
-      makeRectPoly(
-        graph.exitDoorway.x,
-        graph.exitDoorway.y,
-        graph.exitDoorway.x + graph.exitDoorway.w,
-        graph.exitDoorway.y + graph.exitDoorway.h
-      )
-    );
-  }
 
   const wallPolys = [];
   for (let i = 0; i < graph.wallSegments.length; i++) {
@@ -891,33 +880,13 @@ export function buildMazePrintModel(cfg = {}) {
     makeBlockArrowPoly(entCx, -D * 0.5 - entTabDepth * 0.52, entArrowLen, entArrowHeadW, entArrowShaftW, Math.PI * 0.5)
   );
 
-  // Centered external Exit threshold porch tab & outward directional arrow aligned dead-center with the exit opening
-  let northTabPoly = null;
-  let bottomExitArrowPoly = null;
-  if (graph.exitDoorway) {
-    const extDoorW = graph.exitDoorway.w;
-    const extCx = graph.exitDoorway.cx;
-    const extTabW = Math.max(5.8, Math.min(10.5, extDoorW + Math.min(T_out * 1.6, 2.8)));
-    const extTabDepth = Math.max(5.4, Math.min(6.8, extTabW * 0.72));
-    const extTabX0 = Math.max(-W * 0.5, extCx - extTabW * 0.5);
-    const extTabX1 = Math.min(W * 0.5, extCx + extTabW * 0.5);
-    northTabPoly = makeRoundedRectPoly(extTabX0, D * 0.5 - T_out - 0.6, extTabX1, D * 0.5 + extTabDepth, Math.min(2.6, extTabW * 0.35), 6);
-    earTabPolys.push(northTabPoly);
-    const extArrowLen = Math.min(extTabDepth - 1.5, 4.3);
-    const extArrowHeadW = Math.max(2.5, Math.min(extTabW - 1.8, extDoorW * 0.80, 4.4));
-    const extArrowShaftW = Math.max(1.15, extArrowHeadW * 0.44);
-    const extArrow = makeBlockArrowPoly(extCx, D * 0.5 + extTabDepth * 0.52, extArrowLen, extArrowHeadW, extArrowShaftW, Math.PI * 0.5);
-    if (twoSided) bottomExitArrowPoly = extArrow;
-    else rawMarkerPolys.push(extArrow);
-  }
-
-  // Merge flanking ear tabs cleanly into basePaths (keeping walls clear!)
+  // Merge flanking ear tab cleanly into basePaths (keeping walls clear!)
   if (earTabPolys.length) {
     basePaths = clipperExecutePaths(CL.ClipType.ctUnion, basePaths, toClipperPaths(earTabPolys));
   }
 
   // Central Star Sanctuary floor badge (omitted in captiveBall/2-sided modes, which use a carved Star Window roof)
-  if (!captiveBall && !twoSided && graph.goalMode === 'center_star' && graph.chamberCenter) {
+  if (!captiveBall && !twoSided && graph.chamberCenter) {
     const sCham = Math.min(graph.chamberWidthMm, graph.chamberDepthMm);
     const rStarOuter = Math.max(1.8, sCham * 0.36);
     const rStarInner = rStarOuter * 0.43;
@@ -985,49 +954,24 @@ export function buildMazePrintModel(cfg = {}) {
         )
       );
     }
-    let bottomArrowMarkerPaths = [];
-    if (northTabPoly) {
-      const nTabPaths = toClipperPaths([northTabPoly]);
-      if (bottomExitArrowPoly) {
-        bottomArrowMarkerPaths = toClipperPaths([bottomExitArrowPoly]);
-        const debossedBot = clipperExecutePaths(CL.ClipType.ctDifference, nTabPaths, bottomArrowMarkerPaths);
-        baseGeos.push(extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, debossedBot), 0, 0.84));
-        baseGeos.push(extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, nTabPaths), 0.80, midBot + sink));
-      } else {
-        baseGeos.push(extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, nTabPaths), 0, midBot + sink));
-      }
-    }
     const baseGeo = concatNonIndexedGeometries(baseGeos);
 
-    const markerGeos = [];
-    if (markerPaths.length) {
-      const mTopGeo = extrudePolyTreeToGeometry(
-        clipperExecuteTree(CL.ClipType.ctUnion, markerPaths),
-        midTop - sink,
-        midTop + markerRaise
-      );
-      if (mTopGeo) markerGeos.push(mTopGeo);
-    }
-    if (bottomArrowMarkerPaths.length) {
-      const mBotGeo = extrudePolyTreeToGeometry(
-        clipperExecuteTree(CL.ClipType.ctUnion, bottomArrowMarkerPaths),
-        0.80 - sink,
-        1.30
-      );
-      if (mBotGeo) markerGeos.push(mBotGeo);
-    }
-    const markerGeo = concatNonIndexedGeometries(markerGeos);
+    const markerGeo = markerPaths.length
+      ? extrudePolyTreeToGeometry(
+          clipperExecuteTree(CL.ClipType.ctUnion, markerPaths),
+          midTop - sink,
+          midTop + markerRaise
+        )
+      : null;
 
     const corridorPathsA = clipperExecutePaths(CL.ClipType.ctDifference, playableAreaPaths, wallPaths);
     const corridorPathsB = clipperExecutePaths(CL.ClipType.ctDifference, playableAreaPathsB, wallPathsB);
-    const starSpecB = graph.goalMode === 'center_star'
-      ? {
-          chamberCenter: graph.chamberCenter,
-          chamberWidthMm: graph.chamberWidthMm,
-          chamberDepthMm: graph.chamberDepthMm,
-          chamberDoorPos: graph.chamberDoorPos
-        }
-      : null;
+    const starSpecB = {
+      chamberCenter: graph.chamberCenter,
+      chamberWidthMm: graph.chamberWidthMm,
+      chamberDepthMm: graph.chamberDepthMm,
+      chamberDoorPos: graph.chamberDoorPos
+    };
     const slotPathsA = buildCenterlineSlotPaths(corridorPathsA, graph.openEdges, ballMetrics, null);
     const slotPathsB = buildCenterlineSlotPaths(corridorPathsB, graph.openEdgesB, ballMetrics, starSpecB);
 
@@ -1125,14 +1069,12 @@ export function buildMazePrintModel(cfg = {}) {
   let qrGeo = null;
   if (ballMetrics && wallTree) {
     const corridorPaths = clipperExecutePaths(CL.ClipType.ctDifference, playableAreaPaths, wallPaths);
-    const starSpec = graph.goalMode === 'center_star'
-      ? {
-          chamberCenter: graph.chamberCenter,
-          chamberWidthMm: graph.chamberWidthMm,
-          chamberDepthMm: graph.chamberDepthMm,
-          chamberDoorPos: graph.chamberDoorPos
-        }
-      : null;
+    const starSpec = {
+      chamberCenter: graph.chamberCenter,
+      chamberWidthMm: graph.chamberWidthMm,
+      chamberDepthMm: graph.chamberDepthMm,
+      chamberDoorPos: graph.chamberDoorPos
+    };
     const slotPaths = buildCenterlineSlotPaths(corridorPaths, graph.openEdges, ballMetrics, starSpec);
     wallGeo = buildCenterlineWallAndLipGeo({
       wallPaths,
@@ -1361,14 +1303,12 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
     const corrA = clipperExecutePaths(CL.ClipType.ctDifference, playableA, wallA);
     const corrB = clipperExecutePaths(CL.ClipType.ctDifference, playableB, wallB);
     const bm = mazeModel.ballMetrics;
-    const starSpecB = graph.goalMode === 'center_star'
-      ? {
-          chamberCenter: graph.chamberCenter,
-          chamberWidthMm: graph.chamberWidthMm,
-          chamberDepthMm: graph.chamberDepthMm,
-          chamberDoorPos: graph.chamberDoorPos
-        }
-      : null;
+    const starSpecB = {
+      chamberCenter: graph.chamberCenter,
+      chamberWidthMm: graph.chamberWidthMm,
+      chamberDepthMm: graph.chamberDepthMm,
+      chamberDoorPos: graph.chamberDoorPos
+    };
     const slotA = buildCenterlineSlotPaths(corrA, graph.openEdges, bm, null);
     const slotB = buildCenterlineSlotPaths(corrB, graph.openEdgesB, bm, starSpecB);
     const ballA = clipperOffsetPaths(corrA, -(bm.ballRadiusMm + 0.10), CL.JoinType.jtRound);
@@ -1437,14 +1377,12 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
   let stylusPassableIslands = 0;
   if (captiveBall) {
     const bm = mazeModel.ballMetrics;
-    const starSpec = graph.goalMode === 'center_star'
-      ? {
-          chamberCenter: graph.chamberCenter,
-          chamberWidthMm: graph.chamberWidthMm,
-          chamberDepthMm: graph.chamberDepthMm,
-          chamberDoorPos: graph.chamberDoorPos
-        }
-      : null;
+    const starSpec = {
+      chamberCenter: graph.chamberCenter,
+      chamberWidthMm: graph.chamberWidthMm,
+      chamberDepthMm: graph.chamberDepthMm,
+      chamberDoorPos: graph.chamberDoorPos
+    };
     const slotPaths = buildCenterlineSlotPaths(corridorPaths, graph.openEdges, bm, starSpec);
     slotIslands = countSolidIslands(slotPaths);
     const escapeRadius = bm.minBallHeightMm * 0.5 - 0.35;
