@@ -9,10 +9,10 @@ import {
   auditMazeConnectivity,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=6';
-import { buildStylusModel } from './stylusGenerator.js?v=6';
-import { buildChainModel } from './chainGenerator.js?v=6';
-import { initIntroModal } from './introModal.js?v=6';
+} from './mazeGenerators.js?v=7';
+import { buildStylusModel } from './stylusGenerator.js?v=7';
+import { buildChainModel } from './chainGenerator.js?v=7';
+import { initIntroModal } from './introModal.js?v=7';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -293,7 +293,7 @@ const PRESETS = {
       stylusGripMm: 9.0,
       stylusEyelet: false,
       stylusChain: true,
-      chainLengthMm: 220,
+      chainLengthMm: 320,
       chainClearanceMm: 0.35
     }
   }
@@ -413,7 +413,7 @@ function sanitizeConfigObject(rawCfg) {
     stylusGripMm: clampNum(c.stylusGripMm, 7.0, 14.0, def.stylusGripMm),
     stylusEyelet: typeof c.stylusEyelet === 'boolean' ? c.stylusEyelet : def.stylusEyelet,
     stylusChain: typeof c.stylusChain === 'boolean' ? c.stylusChain : def.stylusChain,
-    chainLengthMm: Math.round(clampNum(c.chainLengthMm, 140, 360, def.chainLengthMm) / 10) * 10,
+    chainLengthMm: Math.round(clampNum(c.chainLengthMm, 140, 520, def.chainLengthMm) / 10) * 10,
     chainClearanceMm: Number((Math.round(clampNum(c.chainClearanceMm, 0.25, 0.50, def.chainClearanceMm) / 0.05) * 0.05).toFixed(2))
   };
 
@@ -1067,7 +1067,7 @@ function updateStatsUI() {
     footprintEl?.classList.toggle('stat-warn', !ch.metrics.fits220Bed);
     setVal(
       'chainFitHint',
-      `Actual: ${ch.metrics.actualLengthMm.toFixed(0)} mm (${ch.metrics.linkCount} links) · ${ch.metrics.linkWidthMm.toFixed(1)}×${ch.metrics.linkHeightMm.toFixed(2)} mm · Rec ≥ ${ch.metrics.recommendedLengthMm} mm · Bed: ${fp.widthMm.toFixed(0)}×${fp.depthMm.toFixed(0)} mm`
+      `Actual: ${ch.metrics.actualLengthMm.toFixed(0)} mm (${ch.metrics.linkCount} links · ${ch.metrics.sidesWrapped}-side wrap) · ${ch.metrics.linkWidthMm.toFixed(1)}×${ch.metrics.linkHeightMm.toFixed(2)} mm · Rec ≥ ${ch.metrics.recommendedLengthMm} mm · Bed: ${fp.widthMm.toFixed(0)}×${fp.depthMm.toFixed(0)} mm`
     );
   } else {
     setVal('statFootprint', `${ms.widthMm.toFixed(0)} × ${ms.depthMm.toFixed(0)} mm`);
@@ -1299,6 +1299,7 @@ function buildPrintManifest(cfg, mazeStats, stylusMetrics, seed, ballMetrics = n
     ? [
         '--- PRINT-IN-PLACE TETHER CHAIN ---',
         `Actual Length / Links: ${chainModel.metrics.actualLengthMm.toFixed(1)} mm / ${chainModel.metrics.linkCount} links`,
+        `Wrap Route:            ${chainModel.metrics.sidesWrapped}-side perimeter (${chainModel.metrics.anchorSide} rim anchor)`,
         `Link Profile (W x H):  ${chainModel.metrics.linkWidthMm.toFixed(2)} mm x ${chainModel.metrics.linkHeightMm.toFixed(2)} mm`,
         `Link Clearance Gap:    ${chainModel.metrics.clearanceMm.toFixed(2)} mm`,
         `One-Pass Footprint:    ${chainModel.onePassFootprint.widthMm.toFixed(0)} mm x ${chainModel.onePassFootprint.depthMm.toFixed(0)} mm`,
@@ -1838,10 +1839,33 @@ window.__mazeStudioTest = {
       {
         name: 'polar_star_square_ball',
         cfg: { ...createDefaultConfig(), seed: 'test-sq2', shape: 'polar', goalMode: 'center_star', wallJoin: 'square', captiveBall: true, ballClearanceMm: 0.22, complexity: 5, widthMm: 80, depthMm: 80, wallThicknessMm: 2.2, wallHeightMm: 7.0, stylusMode: 'flat_wand' }
+      },
+      {
+        name: 'rect_star_chained_3side_wrap',
+        expectAnchorSide: 'south',
+        expectFits220: true,
+        cfg: { ...createDefaultConfig(), seed: 'test-cw1', shape: 'rect', goalMode: 'center_star', stylusChain: true, chainLengthMm: 340, chainClearanceMm: 0.35, complexity: 10, widthMm: 105, depthMm: 105, stylusMode: 'flat_wand', stylusLengthMm: 85 }
+      },
+      {
+        name: 'rect_exit_chained_3side_loop',
+        expectAnchorSide: 'south',
+        cfg: { ...createDefaultConfig(), seed: 'test-cw2', shape: 'rect', goalMode: 'outer_exit', entrancePos: 'corners', hangingLoop: 'bottom_left', stylusChain: true, chainLengthMm: 400, chainClearanceMm: 0.35, complexity: 11, widthMm: 120, depthMm: 120, stylusMode: 'flat_wand', stylusLengthMm: 90 }
+      },
+      {
+        name: 'polar_star_chained_3side_wrap',
+        expectAnchorSide: 'south',
+        expectFits220: true,
+        cfg: { ...createDefaultConfig(), seed: 'test-cw3', shape: 'polar', goalMode: 'center_star', stylusChain: true, chainLengthMm: 380, chainClearanceMm: 0.35, complexity: 7, widthMm: 125, depthMm: 125, stylusMode: 'flat_wand', stylusLengthMm: 90 }
+      },
+      {
+        name: 'rect_chained_max520_overflow',
+        expectAnchorSide: 'south',
+        expectMinLengthMm: 510,
+        cfg: { ...createDefaultConfig(), seed: 'test-cw4', shape: 'rect', goalMode: 'center_star', stylusChain: true, chainLengthMm: 520, chainClearanceMm: 0.35, complexity: 10, widthMm: 110, depthMm: 110, stylusMode: 'flat_wand', stylusLengthMm: 90 }
       }
     ];
 
-    const results = cases.map(({ name, cfg }) => {
+    const results = cases.map(({ name, cfg, expectAnchorSide, expectFits220, expectMinLengthMm }) => {
       const maze = buildMazePrintModel(cfg);
       const stylusOpeningMm = maze.ballMetrics ? maze.ballMetrics.slotWidthMm : maze.stats.channelWidthMm;
       const stylusCfg = maze.ballMetrics
@@ -1891,7 +1915,10 @@ window.__mazeStudioTest = {
         onePassCheck.ok &&
         chain.metrics.actualLengthMm >= Math.hypot(maze.stats.widthMm, maze.stats.depthMm) * 0.95 &&
         chain.metrics.minInterLinkGapMm >= cfg.chainClearanceMm - 0.05 &&
-        chain.metrics.minMazeClearanceMm >= 2.0
+        chain.metrics.minMazeClearanceMm >= 2.0 &&
+        (!expectAnchorSide || chain.metrics.anchorSide === expectAnchorSide) &&
+        (!expectFits220 || chain.metrics.fits220Bed === true) &&
+        (!expectMinLengthMm || chain.metrics.actualLengthMm >= expectMinLengthMm)
       );
       const starGoalReachable =
         cfg.goalMode !== 'center_star' ||
@@ -2115,6 +2142,27 @@ window.__mazeStudioTest = {
       });
       state.showStylus = true;
       state.viewMode = 'layers';
+      state.showSolution = false;
+      applyMaterialPalette();
+    } else if (shotMode === 'chain_wrap_polar') {
+      applySnapshotToState({
+        seed: 'orbit-wrap',
+        palette: 'obsidian',
+        cfg: {
+          ...createDefaultConfig(),
+          shape: 'polar',
+          goalMode: 'center_star',
+          widthMm: 125,
+          depthMm: 125,
+          complexity: 7,
+          stylusChain: true,
+          chainLengthMm: 380,
+          chainClearanceMm: 0.35,
+          stylusEyelet: false
+        }
+      });
+      state.showStylus = true;
+      state.viewMode = 'top';
       state.showSolution = false;
       applyMaterialPalette();
     } else if (shotMode === 'mobile_closed') {

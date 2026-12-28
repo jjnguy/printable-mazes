@@ -27,7 +27,7 @@ export function computeChainMetrics(mazeStats, stylusMetrics, cfg = {}) {
   const minTurnRadiusMm = 22.0;
   const recommendedLengthMm =
     Math.round(Math.max(160, Math.hypot(mazeStats.widthMm, mazeStats.depthMm) * 1.15) / 10) * 10;
-  const targetLengthMm = Math.min(360, Math.max(140, Number(cfg.chainLengthMm) || 230));
+  const targetLengthMm = Math.min(520, Math.max(140, Number(cfg.chainLengthMm) || 230));
 
   return {
     clearanceMm: g,
@@ -275,18 +275,178 @@ function appendLinkB(pos, cx, cy, tx, ty, m) {
   appendExtrudedShapeSN(pos, outerOct, innerRect, ringBot, ringTop, toWorld);
 }
 
+function buildSouthKeepouts(mazeGraph, cfg) {
+  const isPolar = mazeGraph.shape === 'polar';
+  const W = mazeGraph.widthMm;
+  const R_out = isPolar ? mazeGraph.outerRadiusMm : 0;
+  const entCx = isPolar ? 0 : (mazeGraph.entranceDoorway ? mazeGraph.entranceDoorway.cx : 0);
+  const keepouts = [[entCx - 9.0, entCx + 9.0]];
+
+  if (cfg.hangingLoop === 'bottom_left') {
+    let loopCx;
+    if (isPolar) {
+      loopCx = -(R_out + 3.1) * Math.SQRT1_2;
+    } else if (mazeGraph.entrancePos === 'corners') {
+      const halfTab = Math.max(2.9, Math.min(5.25, ((mazeGraph.entranceDoorway?.w || 6) + 2.8) * 0.5));
+      loopCx = Math.min(W * 0.5 - 7.1, entCx + halfTab + 5.6 + 3.2);
+    } else {
+      loopCx = -W * 0.5 + 11;
+    }
+    keepouts.push([loopCx - 9.5, loopCx + 9.5]);
+  }
+
+  return keepouts;
+}
+
+function isSouthXValid(xEnd, halfL, xMin, xMax, keepouts) {
+  if (xEnd < xMin || xEnd > xMax) return false;
+  const xStrutMid = xEnd + halfL - 1.35;
+  for (const [lo, hi] of keepouts) {
+    if (xStrutMid >= lo && xStrutMid <= hi) return false;
+  }
+  return true;
+}
+
+function computeHangingLoopCircle(mazeGraph, hangingLoop) {
+  if (!hangingLoop || hangingLoop === 'none') return null;
+  const outerR = 5.6;
+
+  if (mazeGraph.shape === 'rect') {
+    const W = mazeGraph.widthMm;
+    const D = mazeGraph.depthMm;
+    let cx = 0;
+    let cy = D * 0.5 + 3.1;
+
+    if (hangingLoop === 'top_left') {
+      cx = -W * 0.5 + Math.max(11, outerR + 3.5);
+      cy = D * 0.5 + 3.1;
+    } else if (hangingLoop === 'top_center') {
+      if (mazeGraph.exitDoorway && mazeGraph.entrancePos !== 'corners') {
+        const halfTab = Math.max(2.9, Math.min(5.25, (mazeGraph.exitDoorway.w + 2.8) * 0.5));
+        cx = Math.max(-W * 0.5 + outerR + 1.5, mazeGraph.exitDoorway.cx - (halfTab + outerR + 3.2));
+      } else {
+        cx = 0;
+      }
+      cy = D * 0.5 + 3.1;
+    } else if (hangingLoop === 'bottom_left') {
+      if (mazeGraph.entrancePos === 'corners') {
+        const halfTab = Math.max(2.9, Math.min(5.25, ((mazeGraph.entranceDoorway?.w || 6) + 2.8) * 0.5));
+        cx = Math.min(W * 0.5 - outerR - 1.5, (mazeGraph.entranceDoorway?.cx || 0) + halfTab + outerR + 3.2);
+      } else {
+        cx = -W * 0.5 + Math.max(11, outerR + 3.5);
+      }
+      cy = -D * 0.5 - 3.1;
+    } else {
+      return null;
+    }
+    return { cx, cy, outerR };
+  }
+
+  const R = mazeGraph.outerRadiusMm + 3.1;
+  let angle = Math.PI * 0.5;
+  if (hangingLoop === 'top_left') {
+    angle = Math.PI * 0.75;
+  } else if (hangingLoop === 'top_center') {
+    if (mazeGraph.exitDoorway) {
+      const minArcSep = 12.5;
+      angle = mazeGraph.exitDoorway.theta + minArcSep / Math.max(20, mazeGraph.outerRadiusMm);
+    } else {
+      angle = Math.PI * 0.5;
+    }
+  } else if (hangingLoop === 'bottom_left') {
+    angle = Math.PI * 1.25;
+  } else {
+    return null;
+  }
+  return { cx: R * Math.cos(angle), cy: R * Math.sin(angle), outerR };
+}
+
+function sampleChainTrackAt(rawS, p) {
+  const { totalLen, anchorSide, Rc, xSty, xWest, yStart, yTop, yBot } = p;
+  let s = Math.max(0, Math.min(totalLen, rawS));
+  let x, y, tx, ty;
+
+  const L1 = yTop - Rc - yStart;
+  const L2 = 0.5 * Math.PI * Rc;
+  const L3 = xSty - xWest - 2 * Rc;
+  const L4 = 0.5 * Math.PI * Rc;
+
+  if (s < L1) {
+    x = xSty;
+    y = yStart + s;
+    tx = 0;
+    ty = 1;
+  } else if (s < L1 + L2) {
+    s -= L1;
+    const a = s / Rc;
+    x = xSty - Rc + Rc * Math.cos(a);
+    y = yTop - Rc + Rc * Math.sin(a);
+    tx = -Math.sin(a);
+    ty = Math.cos(a);
+  } else if (s < L1 + L2 + L3) {
+    s -= L1 + L2;
+    x = xSty - Rc - s;
+    y = yTop;
+    tx = -1;
+    ty = 0;
+  } else if (s < L1 + L2 + L3 + L4) {
+    s -= L1 + L2 + L3;
+    const a = Math.PI * 0.5 + s / Rc;
+    x = xWest + Rc + Rc * Math.cos(a);
+    y = yTop - Rc + Rc * Math.sin(a);
+    tx = -Math.sin(a);
+    ty = Math.cos(a);
+  } else if (anchorSide !== 'south') {
+    s -= L1 + L2 + L3 + L4;
+    x = xWest;
+    y = yTop - Rc - s;
+    tx = 0;
+    ty = -1;
+  } else {
+    const L5 = (yTop - Rc) - (yBot + Rc);
+    const L6 = 0.5 * Math.PI * Rc;
+    if (s < L1 + L2 + L3 + L4 + L5) {
+      s -= L1 + L2 + L3 + L4;
+      x = xWest;
+      y = yTop - Rc - s;
+      tx = 0;
+      ty = -1;
+    } else if (s < L1 + L2 + L3 + L4 + L5 + L6) {
+      s -= L1 + L2 + L3 + L4 + L5;
+      const a = Math.PI + s / Rc;
+      x = xWest + Rc + Rc * Math.cos(a);
+      y = yBot + Rc + Rc * Math.sin(a);
+      tx = -Math.sin(a);
+      ty = Math.cos(a);
+    } else {
+      s -= L1 + L2 + L3 + L4 + L5 + L6;
+      x = xWest + Rc + s;
+      y = yBot;
+      tx = 1;
+      ty = 0;
+    }
+  }
+
+  return { x, y, tx, ty };
+}
+
 /**
- * Exact 5-segment G1 path: Stylus (East) -> North -> West -> Maze Rim (West).
+ * Exact G1 path wrapping up to 3 sides:
+ *   Stylus (East) -> North -> West -> (optional SW Arc -> South) -> Maze Rim.
  */
 function buildChainTrack(mazeGraph, stylusMetrics, cfg, metrics) {
   const W = mazeGraph.widthMm;
   const D = mazeGraph.depthMm;
   const isPolar = mazeGraph.shape === 'polar';
+  const R_out = isPolar ? mazeGraph.outerRadiusMm : 0;
   const Rc = metrics.minTurnRadiusMm;
   const pitch = metrics.pitch;
   const xSty = W * 0.5 + Math.max(16, stylusMetrics.gripDiameterMm * 1.6);
-  const xWest = -(W * 0.5 + 6.8);
+  const xWest = -(W * 0.5 + 7.5);
   const yTopMin = Math.max(D * 0.5 + 15.5, 48);
+  const yBot = (!isPolar && (mazeGraph.entrancePos === 'corners' || cfg.entrancePos === 'corners'))
+    ? -(D * 0.5 + 18.5)
+    : -(D * 0.5 + 15.5);
 
   let ySty;
   let yPommel;
@@ -306,77 +466,102 @@ function buildChainTrack(mazeGraph, stylusMetrics, cfg, metrics) {
   }
 
   const yStart = yPommel + 3.2;
-  const pathLen = (yT, yE) =>
-    (yT - Rc - yStart) + Math.PI * Rc + (xSty - xWest - 2 * Rc) + (yT - Rc - yE);
 
-  let N;
-  let yTop;
-  let yEnd;
-  if (isPolar) {
-    yEnd = 0;
-    const L_min = pathLen(yTopMin, 0);
-    const minEven = Math.max(6, Math.ceil(L_min / pitch / 2) * 2);
-    const targetEven = Math.max(minEven, Math.round(Math.max(L_min, metrics.targetLengthMm) / pitch / 2) * 2);
-    N = targetEven * pitch >= L_min ? targetEven : minEven;
-    yTop = yTopMin + (N * pitch - L_min) * 0.5;
-  } else {
-    const yEndMin = -D * 0.5 + 10;
-    const yEndMax = Math.max(yEndMin, Math.min(D * 0.5 - 10, yTopMin - Rc - 6));
-    const L_min = pathLen(yTopMin, yEndMax);
-    const L_maxBase = pathLen(yTopMin, yEndMin);
-    const minEven = Math.max(6, Math.ceil(L_min / pitch / 2) * 2);
-    const nearEven = Math.max(6, Math.round(Math.max(L_min, metrics.targetLengthMm) / pitch / 2) * 2);
-    N = nearEven * pitch >= L_min ? nearEven : minEven;
-    const L_exact = N * pitch;
-    if (L_exact <= L_maxBase) {
+  // West-leg bounds (2-side wrap)
+  const yEndMinWest = isPolar
+    ? (cfg.hangingLoop === 'bottom_left' ? -R_out * 0.42 : -R_out * 0.55)
+    : (-D * 0.5 + 10);
+  const yEndMaxWest = isPolar
+    ? Math.max(yEndMinWest, Math.min(R_out * 0.45, yTopMin - Rc - 6))
+    : Math.max(yEndMinWest, Math.min(D * 0.5 - 10, yTopMin - Rc - 6));
+
+  const pathLenWest = (yT, yE) =>
+    (yT - Rc - yStart) + Math.PI * Rc + (xSty - xWest - 2 * Rc) + (yT - Rc - yE);
+  const L_westMin = pathLenWest(yTopMin, yEndMaxWest);
+  const L_westMax = pathLenWest(yTopMin, yEndMinWest);
+
+  // South-leg bounds (3-side wrap)
+  const xArcEnd = xWest + Rc;
+  const xEndMinSouth = isPolar ? Math.max(xArcEnd, -R_out * 0.68) : Math.max(xArcEnd, -W * 0.5 + 8.0);
+  const xEndMaxSouth = Math.min(
+    isPolar ? (R_out * 0.68 - metrics.halfL) : (W * 0.5 - metrics.halfL - 4.0),
+    xSty - styHalfW - metrics.halfL - 5.0
+  );
+  const keepouts = buildSouthKeepouts(mazeGraph, cfg);
+  const pathLenSouth = (yT, xE) =>
+    (yT - Rc - yStart) + 1.5 * Math.PI * Rc + (xSty - xWest - 2 * Rc) + ((yT - Rc) - (yBot + Rc)) + (xE - xArcEnd);
+
+  let xMinValid = null;
+  let xMaxValid = null;
+  if (xEndMaxSouth >= xEndMinSouth) {
+    for (let x = xEndMinSouth; x <= xEndMaxSouth + 1e-6; x += 0.5) {
+      const xc = Math.min(x, xEndMaxSouth);
+      if (isSouthXValid(xc, metrics.halfL, xEndMinSouth, xEndMaxSouth, keepouts)) {
+        if (xMinValid === null) xMinValid = xc;
+        xMaxValid = xc;
+      }
+    }
+  }
+  const hasValidSouth = xMinValid !== null && xMaxValid !== null;
+  const L_southMinValid = hasValidSouth ? pathLenSouth(yTopMin, xMinValid) : Infinity;
+  const L_southMaxValid = hasValidSouth ? pathLenSouth(yTopMin, xMaxValid) : Infinity;
+
+  const minEven = Math.max(6, Math.ceil(L_westMin / pitch / 2) * 2);
+  const N_req = Math.max(minEven, Math.round(Math.max(L_westMin, metrics.targetLengthMm) / pitch / 2) * 2);
+  const L_req = N_req * pitch;
+
+  let anchorSide = 'west';
+  let N = N_req;
+  let yTop = yTopMin;
+  let yEnd = yEndMinWest;
+  let xEnd = xWest;
+
+  if (!hasValidSouth || L_req < L_southMinValid) {
+    anchorSide = 'west';
+    N = N_req;
+    if (L_req <= L_westMax) {
       yTop = yTopMin;
-      yEnd = yEndMax - (L_exact - L_min);
+      yEnd = yEndMaxWest - (L_req - L_westMin);
     } else {
-      yEnd = yEndMin;
-      yTop = yTopMin + (L_exact - L_maxBase) * 0.5;
+      yEnd = yEndMinWest;
+      yTop = yTopMin + (L_req - L_westMax) * 0.5;
+    }
+  } else {
+    anchorSide = 'south';
+    yEnd = yBot;
+    if (L_req <= L_southMaxValid) {
+      const baseSouthAtMin = pathLenSouth(yTopMin, xArcEnd);
+      let matched = false;
+      for (const delta of [0, 2, -2, 4, -4, 6, -6]) {
+        const N_try = N_req + delta;
+        if (N_try < minEven) continue;
+        const xTry = xArcEnd + (N_try * pitch - baseSouthAtMin);
+        if (isSouthXValid(xTry, metrics.halfL, xEndMinSouth, xEndMaxSouth, keepouts)) {
+          N = N_try;
+          yTop = yTopMin;
+          xEnd = xTry;
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        xEnd = xMaxValid;
+        N = Math.max(N_req, Math.ceil(pathLenSouth(yTopMin, xMaxValid) / pitch / 2) * 2);
+        yTop = yTopMin + (N * pitch - pathLenSouth(yTopMin, xMaxValid)) * 0.5;
+      }
+    } else {
+      N = N_req;
+      xEnd = xMaxValid;
+      yTop = yTopMin + (L_req - L_southMaxValid) * 0.5;
     }
   }
 
-  const L1 = yTop - Rc - yStart;
-  const L2 = 0.5 * Math.PI * Rc;
-  const L3 = xSty - xWest - 2 * Rc;
-  const L4 = 0.5 * Math.PI * Rc;
   const totalLen = N * pitch;
-
-  const sampleAt = (rawS) => {
-    const s = Math.max(0, Math.min(totalLen, rawS));
-    if (s <= L1) {
-      return { x: xSty, y: yStart + s, tx: 0, ty: 1 };
-    }
-    if (s <= L1 + L2) {
-      const a = (s - L1) / Rc;
-      return {
-        x: xSty - Rc + Rc * Math.cos(a),
-        y: yTop - Rc + Rc * Math.sin(a),
-        tx: -Math.sin(a),
-        ty: Math.cos(a)
-      };
-    }
-    if (s <= L1 + L2 + L3) {
-      const u = s - (L1 + L2);
-      return { x: xSty - Rc - u, y: yTop, tx: -1, ty: 0 };
-    }
-    if (s <= L1 + L2 + L3 + L4) {
-      const a = Math.PI * 0.5 + (s - (L1 + L2 + L3)) / Rc;
-      return {
-        x: xWest + Rc + Rc * Math.cos(a),
-        y: yTop - Rc + Rc * Math.sin(a),
-        tx: -Math.sin(a),
-        ty: Math.cos(a)
-      };
-    }
-    const u = s - (L1 + L2 + L3 + L4);
-    return { x: xWest, y: yTop - Rc - u, tx: 0, ty: -1 };
-  };
+  const trackParams = { totalLen, anchorSide, Rc, xSty, xWest, yStart, yTop, yBot };
 
   const linkFrames = [];
   for (let k = 0; k <= N; k++) {
-    const pose = sampleAt(k * pitch);
+    const pose = sampleChainTrackAt(k * pitch, trackParams);
     linkFrames.push({
       k,
       kind: (k === 0 || k === N || k % 2 === 0) ? 'A' : 'B',
@@ -388,7 +573,9 @@ function buildChainTrack(mazeGraph, stylusMetrics, cfg, metrics) {
   const tabPad = 6.8;
   const minX = Math.min(xWest - metrics.nB_out, -W * 0.5);
   const maxX = Math.max(xSty + Math.max(styHalfW, metrics.nB_out), W * 0.5);
-  const minY = Math.min(styNegY, yEnd - metrics.halfL, -D * 0.5 - tabPad);
+  const minY = anchorSide === 'south'
+    ? Math.min(styNegY, yBot - metrics.nB_out, -D * 0.5 - tabPad)
+    : Math.min(styNegY, yEnd - metrics.halfL, -D * 0.5 - tabPad);
   const maxY = Math.max(yTop + metrics.nB_out, D * 0.5 + (mazeGraph.exitDoorway ? tabPad : 0));
   const onePassFootprint = {
     minX: Number(minX.toFixed(2)),
@@ -401,11 +588,14 @@ function buildChainTrack(mazeGraph, stylusMetrics, cfg, metrics) {
 
   return {
     N,
+    anchorSide,
     linkCount: N + 1,
     freeLinkCount: N - 1,
     actualLengthMm: Number(totalLen.toFixed(1)),
     yTop,
+    yBot,
     yEnd,
+    xEnd,
     xSty,
     xWest,
     yStart,
@@ -476,7 +666,7 @@ function polyMinDist(poly1, poly2) {
 /**
  * Measures minimum same-kind link spacing, consecutive A-B window clearance, and maze clearance.
  */
-export function measureChainClearances(linkFrames, mazeGraph, m) {
+export function measureChainClearances(linkFrames, mazeGraph, m, cfg = {}) {
   let minSameKindGap = Infinity;
   for (let k = 0; k < linkFrames.length - 2; k++) {
     const p1 = getLinkFootprint2D(linkFrames[k], m);
@@ -520,6 +710,7 @@ export function measureChainClearances(linkFrames, mazeGraph, m) {
   const W = mazeGraph.widthMm;
   const D = mazeGraph.depthMm;
   const tabPad = 6.8;
+  const loopCircle = computeHangingLoopCircle(mazeGraph, cfg.hangingLoop);
   for (let k = 1; k < linkFrames.length - 1; k++) {
     const poly = getLinkFootprint2D(linkFrames[k], m);
     for (const [px, py] of poly) {
@@ -542,6 +733,12 @@ export function measureChainClearances(linkFrames, mazeGraph, m) {
           dist = Math.min(dist, Math.max(0, py - (D * 0.5 + tabPad)));
         }
         minMazeClearanceMm = Math.min(minMazeClearanceMm, dist);
+      }
+      if (loopCircle) {
+        minMazeClearanceMm = Math.min(
+          minMazeClearanceMm,
+          Math.hypot(px - loopCircle.cx, py - loopCircle.cy) - loopCircle.outerR
+        );
       }
     }
   }
@@ -575,25 +772,44 @@ export function buildChainModel(mazeModel, stylusModel, cfg = {}) {
   const strutHalfN = Math.min(1.45, stylusModel.metrics.gripDiameterMm * 0.16);
   appendBoxLocal(pos, -5.2, -2.65, 0, 3.15, -strutHalfN, strutHalfN, toWorld0);
 
-  // Anchor N strut: fuses Link A (k=N, facing South) cleanly into Maze West wall/base (non-coplanar overlap)
-  // Using right-handed makeToWorld(0, 0, 1, 0) (det = +1) where n = -y2D so y2D ∈ [yEndLow, yEndHigh]
+  // Anchor N strut: fuses Link A (k=N) cleanly into Maze rim (non-coplanar overlap)
+  // Using right-handed makeToWorld(0, 0, 1, 0) (det = +1) where n = -y2D so n0 = -yHigh, n1 = -yLow
   const W = mazeModel.graph.widthMm;
-  const xEndMin = track.xWest + 0.45;
-  const xEndMax = -(W * 0.5) + 1.5;
-  const yEndLow = track.yEnd - 4.10;
-  const yEndHigh = track.yEnd - 1.50;
-  const yStrutTop = Math.min(3.2, mazeModel.stats.baseTopMm + 1.2);
+  const D = mazeModel.graph.depthMm;
+  const isPolar = mazeModel.graph.shape === 'polar';
+  const R_out = isPolar ? mazeModel.graph.outerRadiusMm : 0;
+  const yStrutTop = Math.min(2.92, mazeModel.stats.baseTopMm + 0.85);
   const toWorldMaze = makeToWorld(0, 0, 1, 0);
-  appendBoxLocal(pos, xEndMin, xEndMax, 0, yStrutTop, -yEndHigh, -yEndLow, toWorldMaze);
+  if (track.anchorSide === 'south') {
+    const x1 = track.xEnd + (baseMetrics.halfL - 0.05);
+    const x0 = x1 - 2.60;
+    const yLow = track.yBot - 0.35;
+    const xOuter = Math.max(Math.abs(x0), Math.abs(x1));
+    const yHigh = isPolar
+      ? (-Math.sqrt(Math.max(1, R_out * R_out - xOuter * xOuter)) + 1.8)
+      : (-D * 0.5 + 1.5);
+    appendBoxLocal(pos, x0, x1, 0, yStrutTop, -yHigh, -yLow, toWorldMaze);
+  } else {
+    const yLow = track.yEnd - (baseMetrics.halfL - 0.05);
+    const yHigh = yLow + 2.60;
+    const x0 = track.xWest - 0.35;
+    const yOuter = Math.max(Math.abs(yLow), Math.abs(yHigh));
+    const x1 = isPolar
+      ? (-Math.sqrt(Math.max(1, R_out * R_out - yOuter * yOuter)) + 1.8)
+      : (-W * 0.5 + 1.5);
+    appendBoxLocal(pos, x0, x1, 0, yStrutTop, -yHigh, -yLow, toWorldMaze);
+  }
 
   const chainGeo = new THREE.BufferGeometry();
   chainGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   chainGeo.computeVertexNormals();
   chainGeo.computeBoundingBox();
 
-  const clearances = measureChainClearances(track.linkFrames, mazeModel.graph, baseMetrics);
+  const clearances = measureChainClearances(track.linkFrames, mazeModel.graph, baseMetrics, cfg);
   const metrics = {
     ...baseMetrics,
+    anchorSide: track.anchorSide,
+    sidesWrapped: track.anchorSide === 'south' ? 3 : 2,
     linkCount: track.linkCount,
     freeLinkCount: track.freeLinkCount,
     actualLengthMm: track.actualLengthMm,
