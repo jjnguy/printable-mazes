@@ -6,12 +6,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   buildMazePrintModel,
+  auditMazeConnectivity,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=5';
-import { buildStylusModel } from './stylusGenerator.js?v=5';
-import { buildChainModel } from './chainGenerator.js?v=5';
-import { initIntroModal } from './introModal.js?v=5';
+} from './mazeGenerators.js?v=6';
+import { buildStylusModel } from './stylusGenerator.js?v=6';
+import { buildChainModel } from './chainGenerator.js?v=6';
+import { initIntroModal } from './introModal.js?v=6';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -1829,6 +1830,14 @@ window.__mazeStudioTest = {
       {
         name: 'rect_chained_upright_compact',
         cfg: { ...createDefaultConfig(), seed: 'test-ch4', shape: 'rect', goalMode: 'center_star', stylusChain: true, chainLengthMm: 190, chainClearanceMm: 0.40, complexity: 8, widthMm: 85, depthMm: 85, stylusMode: 'upright_wand', stylusLengthMm: 85 }
+      },
+      {
+        name: 'polar_exit_square_ball',
+        cfg: { ...createDefaultConfig(), seed: 'test-sq1', shape: 'polar', goalMode: 'outer_exit', wallJoin: 'square', captiveBall: true, ballClearanceMm: 0.22, complexity: 8, widthMm: 120, depthMm: 120, wallHeightMm: 7.0, stylusMode: 'flat_wand' }
+      },
+      {
+        name: 'polar_star_square_ball',
+        cfg: { ...createDefaultConfig(), seed: 'test-sq2', shape: 'polar', goalMode: 'center_star', wallJoin: 'square', captiveBall: true, ballClearanceMm: 0.22, complexity: 5, widthMm: 80, depthMm: 80, wallThicknessMm: 2.2, wallHeightMm: 7.0, stylusMode: 'flat_wand' }
       }
     ];
 
@@ -1897,6 +1906,8 @@ window.__mazeStudioTest = {
           !maze.graph.centerPost &&
           !maze.graph.hubExcludedFromBall
         );
+      const connAudit = auditMazeConnectivity(maze, stylus, cfg);
+      const zeroDeadSpaceOk = maze.graph.unreachableCells === 0 && connAudit.ok;
 
       // Verify entrance (and optional exit) 3D arrow mesh X-center aligns dead-center with the open doorway
       let arrowAligned = true;
@@ -1940,7 +1951,7 @@ window.__mazeStudioTest = {
         if (g) g.dispose();
       }
 
-      const pass = mazeCheck.ok && baseCheck.ok && wallOk && markerOk && ballOk && chainOk && starGoalReachable && stylusCheck.ok && tipFits && solvable && arrowAligned;
+      const pass = mazeCheck.ok && baseCheck.ok && wallOk && markerOk && ballOk && chainOk && starGoalReachable && zeroDeadSpaceOk && stylusCheck.ok && tipFits && solvable && arrowAligned;
       return {
         name,
         pass,
@@ -1950,6 +1961,9 @@ window.__mazeStudioTest = {
         tipFits,
         ballOk,
         starGoalReachable,
+        unreachableCells: maze.graph.unreachableCells,
+        zeroDeadSpaceOk,
+        connAudit,
         ballMetrics: maze.ballMetrics,
         ballCheck,
         chainOk,
@@ -2049,6 +2063,26 @@ window.__mazeStudioTest = {
       });
       state.viewMode = 'layers';
       state.showSolution = false;
+      applyMaterialPalette();
+    } else if (shotMode === 'polar_exit_ball') {
+      applySnapshotToState({
+        seed: 'solid-hub',
+        palette: 'slate',
+        cfg: {
+          ...createDefaultConfig(),
+          shape: 'polar',
+          goalMode: 'outer_exit',
+          wallJoin: 'square',
+          widthMm: 120,
+          depthMm: 120,
+          complexity: 8,
+          wallHeightMm: 7.0,
+          captiveBall: true,
+          ballClearanceMm: 0.22
+        }
+      });
+      state.viewMode = 'top';
+      state.showSolution = true;
       applyMaterialPalette();
     } else if (shotMode === 'chain_rect') {
       applySnapshotToState(PRESETS['chained-travel']);

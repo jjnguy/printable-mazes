@@ -87,6 +87,68 @@ function edgeKey(a, b) {
   return a < b ? `${a}_${b}` : `${b}_${a}`;
 }
 
+function ensureFullConnectivity(activeSet, adjList, openSet, startNode) {
+  const visited = new Set([startNode]);
+  const expandFrom = (seed) => {
+    const queue = [seed];
+    let head = 0;
+    while (head < queue.length) {
+      const u = queue[head++];
+      const nbrs = adjList[u];
+      for (let i = 0; i < nbrs.length; i++) {
+        const v = nbrs[i];
+        if (activeSet.has(v) && !visited.has(v) && openSet.has(edgeKey(u, v))) {
+          visited.add(v);
+          queue.push(v);
+        }
+      }
+    }
+  };
+  expandFrom(startNode);
+  while (visited.size < activeSet.size) {
+    let bridged = false;
+    for (const u of activeSet) {
+      if (visited.has(u)) continue;
+      const nbrs = adjList[u];
+      for (let i = 0; i < nbrs.length; i++) {
+        const v = nbrs[i];
+        if (visited.has(v)) {
+          openSet.add(edgeKey(u, v));
+          visited.add(u);
+          expandFrom(u);
+          bridged = true;
+          break;
+        }
+      }
+      if (bridged) break;
+    }
+    if (!bridged) break;
+  }
+}
+
+function countUnreachableCells(nodeCount, fullAdj, openSet, startNode, playableSet = null) {
+  const visited = new Set([startNode]);
+  const queue = [startNode];
+  let head = 0;
+  while (head < queue.length) {
+    const u = queue[head++];
+    const nbrs = fullAdj[u];
+    for (let i = 0; i < nbrs.length; i++) {
+      const v = nbrs[i];
+      if (!visited.has(v) && (!playableSet || playableSet.has(v)) && openSet.has(edgeKey(u, v))) {
+        visited.add(v);
+        queue.push(v);
+      }
+    }
+  }
+  if (playableSet) {
+    let missing = 0;
+    for (const id of playableSet) if (!visited.has(id)) missing++;
+    return missing;
+  }
+  return Math.max(0, nodeCount - visited.size);
+}
+
 /**
  * Generates a spanning tree over an arbitrary subset of nodes using one of 4 algorithms.
  * `allNodes`: array of active node IDs.
@@ -123,6 +185,7 @@ function buildSpanningTree(activeSet, adjList, startNode, algorithm, rng) {
         stack.pop();
       }
     }
+    ensureFullConnectivity(activeSet, adjList, openSet, startNode);
     return openSet;
   }
 
@@ -146,6 +209,7 @@ function buildSpanningTree(activeSet, adjList, startNode, algorithm, rng) {
         openSet.add(edgeKey(u, v));
       }
     }
+    ensureFullConnectivity(activeSet, adjList, openSet, startNode);
     return openSet;
   }
 
@@ -170,6 +234,7 @@ function buildSpanningTree(activeSet, adjList, startNode, algorithm, rng) {
       openSet.add(edgeKey(u, v));
       pushFrontier(v);
     }
+    ensureFullConnectivity(activeSet, adjList, openSet, startNode);
     return openSet;
   }
 
@@ -210,6 +275,7 @@ function buildSpanningTree(activeSet, adjList, startNode, algorithm, rng) {
       if (!found) break;
     }
   }
+  ensureFullConnectivity(activeSet, adjList, openSet, startNode);
   return openSet;
 }
 
@@ -292,6 +358,7 @@ export function generateRectMazeGraph(params = {}) {
   const braidPct = clamp(Number(params.braidPct) || 0, 0, 35);
   const seed = String(params.seed ?? '1337');
   const captiveBall = Boolean(params.captiveBall);
+  const wallJoin = params.wallJoin === 'square' ? 'square' : 'round';
 
   const T = Math.max(0.4, Number(params.wallThicknessMm) || 1.6);
   const T_out = T + Math.max(0, Number(params.outerWallExtraMm) || 0);
@@ -501,11 +568,13 @@ export function generateRectMazeGraph(params = {}) {
   }
 
   const solutionSteps = Math.max(0, bfsPath.length - 1);
+  const unreachableCells = countUnreachableCells(nodeCount, fullAdj, openSet, entranceId, null);
 
   return {
     shape: 'rect',
     captiveBall,
     ballStartPos,
+    unreachableCells,
     widthMm: W,
     depthMm: D,
     wallThicknessMm: T,
@@ -546,6 +615,7 @@ export function generatePolarMazeGraph(params = {}) {
   const braidPct = clamp(Number(params.braidPct) || 0, 0, 35);
   const seed = String(params.seed ?? '1337');
   const captiveBall = Boolean(params.captiveBall);
+  const wallJoin = params.wallJoin === 'square' ? 'square' : 'round';
 
   const R_outer = Math.max(25, (Number(params.diameterMm) || 120) * 0.5);
   const T = Math.max(0.4, Number(params.wallThicknessMm) || 1.6);
@@ -569,16 +639,21 @@ export function generatePolarMazeGraph(params = {}) {
   const rMid = (r) => (rIn(r) + rOut(r)) * 0.5;
 
   // Adaptive sector count per ring (always power-of-2 multiples of sectors[0] so radial spokes align!)
+  // Measure chord clearance at the actual inner doorway throat radius (accounting for square vs round spoke end-caps)
+  const throatInset = wallJoin === 'square' ? T : T * 0.5;
+  const rThroat = (r) => Math.max(1.0, rIn(r) - throatInset);
+  const hubThroatR = wallJoin === 'square' ? Math.max(1.0, R_hub) : (R_hub + T * 0.5);
   const sectors = new Array(rings);
   const targetPitch = channelW_r + T;
-  const rawS0 = Math.floor((2 * Math.PI * rIn(0)) / Math.max(minClearMm + T, targetPitch));
-  const hubWallR = R_hub + T * 0.5;
+  const rawS0 = Math.floor((2 * Math.PI * rThroat(0)) / Math.max(minClearMm + T, targetPitch));
+  // In captiveBall mode, ensure 2*Wmin - channelW_r >= 3.25 so the 45-deg upper lip traps the ball while keeping top slot >= 1.8 mm
+  const minSectorClearMm = captiveBall ? Math.max(minClearMm, (channelW_r + 3.25) * 0.5) : minClearMm;
   let s0 = Math.max(4, rawS0 % 2 === 0 ? rawS0 : rawS0 - 1);
   while (
     s0 > 4 &&
     (
-      (2 * rIn(0) * Math.sin(Math.PI / s0) - T) < minClearMm ||
-      (captiveBall && goalMode === 'center_star' && (2 * hubWallR * Math.sin(Math.PI / s0) - T) < minClearMm)
+      (2 * rThroat(0) * Math.sin(Math.PI / s0) - T) < minSectorClearMm ||
+      (goalMode === 'center_star' && (2 * hubThroatR * Math.sin(Math.PI / s0) - T) < minSectorClearMm)
     )
   ) {
     s0 -= 2;
@@ -588,8 +663,8 @@ export function generatePolarMazeGraph(params = {}) {
   for (let r = 1; r < rings; r++) {
     const prevS = sectors[r - 1];
     const arcMid = (2 * Math.PI * rMid(r)) / prevS;
-    const childChordIn = 2 * rIn(r) * Math.sin(Math.PI / (prevS * 2)) - T;
-    if (arcMid >= 2.0 * targetPitch && childChordIn >= minClearMm) {
+    const childChordIn = 2 * rThroat(r) * Math.sin(Math.PI / (prevS * 2)) - T;
+    if (arcMid >= 2.0 * targetPitch && childChordIn >= minSectorClearMm) {
       sectors[r] = prevS * 2;
     } else {
       sectors[r] = prevS;
@@ -598,11 +673,11 @@ export function generatePolarMazeGraph(params = {}) {
 
   let minArcClear = Infinity;
   for (let r = 0; r < rings; r++) {
-    const chordClear = 2 * rIn(r) * Math.sin(Math.PI / sectors[r]) - T;
+    const chordClear = 2 * rThroat(r) * Math.sin(Math.PI / sectors[r]) - T;
     if (chordClear < minArcClear) minArcClear = chordClear;
   }
-  if (captiveBall && goalMode === 'center_star') {
-    const hubDoorClear = 2 * hubWallR * Math.sin(Math.PI / sectors[0]) - T;
+  if (goalMode === 'center_star') {
+    const hubDoorClear = 2 * hubThroatR * Math.sin(Math.PI / sectors[0]) - T;
     if (hubDoorClear < minArcClear) minArcClear = hubDoorClear;
   }
   const channelWidthMm = Math.min(channelW_r, minArcClear);
@@ -870,11 +945,21 @@ export function generatePolarMazeGraph(params = {}) {
     }
   }
 
+  const hubExcludedFromBall = captiveBall && goalMode === 'outer_exit';
+  const playableSet = new Set();
+  for (let r = 0; r < rings; r++) {
+    for (let s = 0; s < sectors[r]; s++) playableSet.add(cellId(r, s));
+  }
+  if (!hubExcludedFromBall) playableSet.add(hubId);
+  const unreachableCells = countUnreachableCells(nodeCount, fullAdj, openSet, entranceId, playableSet);
+
   return {
     shape: 'polar',
     captiveBall,
     ballStartPos,
-    hubExcludedFromBall: captiveBall && goalMode === 'outer_exit',
+    unreachableCells,
+    hubExcludedFromBall,
+    wallJoin,
     widthMm: R_outer * 2,
     depthMm: R_outer * 2,
     diameterMm: R_outer * 2,

@@ -4,7 +4,7 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=5';
+import { generateRectMazeGraph, generatePolarMazeGraph } from './mazeAlgorithms.js?v=6';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -684,7 +684,8 @@ export function buildMazePrintModel(cfg = {}) {
         algorithm: cfg.algorithm,
         braidPct: cfg.braidPct,
         seed: cfg.seed,
-        captiveBall
+        captiveBall,
+        wallJoin: cfg.wallJoin
       })
     : generateRectMazeGraph({
         cols: cfg.complexity,
@@ -698,7 +699,8 @@ export function buildMazePrintModel(cfg = {}) {
         algorithm: cfg.algorithm,
         braidPct: cfg.braidPct,
         seed: cfg.seed,
-        captiveBall
+        captiveBall,
+        wallJoin: cfg.wallJoin
       });
 
   const T = graph.wallThicknessMm;
@@ -851,18 +853,25 @@ export function buildMazePrintModel(cfg = {}) {
     }
 
     const interiorWalls = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
-    const combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWalls);
+    let combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, outerFrame, interiorWalls);
+    // Polar outer_exit + captiveBall: fill non-goal hub solid so no hollow unreachable dead pocket exists!
+    const excludedHubPaths = (captiveBall && graph.hubExcludedFromBall)
+      ? toClipperPaths([makeCirclePoly(0, 0, graph.hubRadiusMm + T * 0.5, 64)])
+      : null;
+    if (excludedHubPaths) {
+      combinedWalls = clipperExecutePaths(CL.ClipType.ctUnion, combinedWalls, excludedHubPaths);
+    }
     // Captive ball: keep the outer perimeter closed so the ball can never roll out of the maze
     wallPaths = captiveBall
       ? combinedWalls
       : clipperExecutePaths(CL.ClipType.ctDifference, combinedWalls, toClipperPaths(doorCutouts));
 
     playableAreaPaths = toClipperPaths([innerPoly]);
-    if (captiveBall && graph.hubExcludedFromBall) {
+    if (excludedHubPaths) {
       playableAreaPaths = clipperExecutePaths(
         CL.ClipType.ctDifference,
         playableAreaPaths,
-        toClipperPaths([makeCirclePoly(0, 0, graph.hubRadiusMm + T * 0.5, 64)])
+        excludedHubPaths
       );
     }
 
@@ -1034,6 +1043,108 @@ export function buildMazePrintModel(cfg = {}) {
       islandCount: extractIslandsFromPolyTree(baseTree).length
     }
   };
+}
+
+/* ============================================================================
+ * Physical Corridor / Slot / Ball / Stylus Connectivity Audit (for QA suite)
+ * ============================================================================ */
+
+function countSolidIslands(paths, minAreaMm2 = 0.2) {
+  const CL = window.ClipperLib;
+  if (!CL || !paths || !paths.length) return 0;
+  const tree = clipperExecuteTree(CL.ClipType.ctUnion, paths);
+  let count = 0;
+  function visit(node) {
+    const contour = node.Contour();
+    if (contour && contour.length >= 3) {
+      const area = Math.abs(CL.Clipper.Area(contour)) / (CLIPPER_SCALE * CLIPPER_SCALE);
+      if (area > minAreaMm2) count++;
+    }
+    const childs = node.Childs();
+    for (let i = 0; i < childs.length; i++) {
+      const nested = childs[i].Childs();
+      for (let j = 0; j < nested.length; j++) visit(nested[j]);
+    }
+  }
+  const top = tree.Childs();
+  for (let i = 0; i < top.length; i++) visit(top[i]);
+  return count;
+}
+
+export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
+  const CL = window.ClipperLib;
+  if (!CL || !mazeModel || !mazeModel.graph) {
+    return { corridorIslands: 0, slotIslands: null, ballPassableIslands: null, stylusPassableIslands: 0, ok: false };
+  }
+  const graph = mazeModel.graph;
+  const T = graph.wallThicknessMm;
+  const T_out = T + graph.outerWallExtraMm;
+  const roundJoins = cfg.wallJoin !== 'square';
+  const captiveBall = Boolean(cfg.captiveBall && mazeModel.ballMetrics);
+
+  let playablePaths = [];
+  let wallPaths = [];
+  if (graph.shape === 'rect') {
+    const W = graph.widthMm;
+    const D = graph.depthMm;
+    playablePaths = toClipperPaths([makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out)]);
+    const wallPolys = graph.wallSegments.map((seg) => makeThickSegmentPoly(seg.x0, seg.y0, seg.x1, seg.y1, seg.thickness, roundJoins, 8));
+    wallPaths = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
+  } else {
+    playablePaths = toClipperPaths([makeCirclePoly(0, 0, graph.innerRadiusMm, 112)]);
+    const wallPolys = [];
+    for (let i = 0; i < graph.arcWalls.length; i++) {
+      const a = graph.arcWalls[i];
+      wallPolys.push(...makeArcWallPolys(a.r, a.theta0, a.theta1, a.thickness, roundJoins));
+    }
+    for (let i = 0; i < graph.spokeWalls.length; i++) {
+      const s = graph.spokeWalls[i];
+      wallPolys.push(
+        makeThickSegmentPoly(
+          s.r0 * Math.cos(s.theta),
+          s.r0 * Math.sin(s.theta),
+          s.r1 * Math.cos(s.theta),
+          s.r1 * Math.sin(s.theta),
+          s.thickness,
+          roundJoins,
+          8
+        )
+      );
+    }
+    wallPaths = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(wallPolys));
+    if (captiveBall && graph.hubExcludedFromBall) {
+      const hubCircle = toClipperPaths([makeCirclePoly(0, 0, graph.hubRadiusMm + T * 0.5, 64)]);
+      wallPaths = clipperExecutePaths(CL.ClipType.ctUnion, wallPaths, hubCircle);
+      playablePaths = clipperExecutePaths(CL.ClipType.ctDifference, playablePaths, hubCircle);
+    }
+  }
+
+  const corridorPaths = clipperExecutePaths(CL.ClipType.ctDifference, playablePaths, wallPaths);
+  const corridorIslands = countSolidIslands(corridorPaths);
+
+  let slotIslands = null;
+  let ballPassableIslands = null;
+  let stylusPassableIslands = 0;
+  if (captiveBall) {
+    const slotPaths = clipperOffsetPaths(corridorPaths, -mazeModel.ballMetrics.lipOverhangMm, CL.JoinType.jtRound);
+    slotIslands = countSolidIslands(slotPaths);
+    const ballPaths = clipperOffsetPaths(corridorPaths, -(mazeModel.ballMetrics.ballRadiusMm + 0.10), CL.JoinType.jtRound);
+    ballPassableIslands = countSolidIslands(ballPaths);
+    stylusPassableIslands = countSolidIslands(
+      clipperOffsetPaths(slotPaths, -(stylusModel.metrics.tipDiameterMm * 0.5 + 0.08), CL.JoinType.jtRound)
+    );
+  } else {
+    stylusPassableIslands = countSolidIslands(
+      clipperOffsetPaths(corridorPaths, -(stylusModel.metrics.tipDiameterMm * 0.5 + 0.08), CL.JoinType.jtRound)
+    );
+  }
+
+  const ok =
+    corridorIslands === 1 &&
+    stylusPassableIslands === 1 &&
+    (!captiveBall || (slotIslands === 1 && ballPassableIslands === 1));
+
+  return { corridorIslands, slotIslands, ballPassableIslands, stylusPassableIslands, ok };
 }
 
 /* ============================================================================
