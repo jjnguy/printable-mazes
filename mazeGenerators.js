@@ -4,8 +4,8 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph } from './mazeAlgorithms.js?v=18';
-import { buildCanonicalQrUrl, generateQrMatrix } from './qrCode.js?v=18';
+import { generateRectMazeGraph } from './mazeAlgorithms.js?v=19';
+import { buildCanonicalQrUrl, generateQrMatrix } from './qrCode.js?v=19';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));

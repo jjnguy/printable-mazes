@@ -491,6 +491,83 @@ function computeTreeDistances(nodeCount, adjList, openSet, startNode) {
   return dist;
 }
 
+function countNodeOpenDegree(node, adjList, openSet) {
+  const nbrs = adjList[node];
+  if (!nbrs) return 0;
+  let deg = 0;
+  for (let i = 0; i < nbrs.length; i++) {
+    if (openSet.has(edgeKey(node, nbrs[i]))) deg++;
+  }
+  return deg;
+}
+
+function measureLeafCorridorRun(leafNode, adjList, openSet, maxSteps = 1000) {
+  let run = 1;
+  let prev = -1;
+  let cur = leafNode;
+  while (run < maxSteps) {
+    const nbrs = adjList[cur];
+    if (!nbrs) break;
+    let openCount = 0;
+    let nextNode = -1;
+    for (let i = 0; i < nbrs.length; i++) {
+      const v = nbrs[i];
+      if (!openSet.has(edgeKey(cur, v))) continue;
+      openCount++;
+      if (v !== prev) nextNode = v;
+    }
+    if (prev === -1 ? openCount !== 1 : openCount !== 2) break;
+    if (nextNode === -1) break;
+    prev = cur;
+    cur = nextNode;
+    run++;
+  }
+  return run;
+}
+
+function pickBestLeafAttachment(leafNode, candidateNbrs, adjList, openSet, distArr) {
+  if (!candidateNbrs || candidateNbrs.length === 0) return -1;
+  let best = candidateNbrs[0];
+  let bestScore = -Infinity;
+  for (let i = 0; i < candidateNbrs.length; i++) {
+    const v = candidateNbrs[i];
+    if (v === leafNode) continue;
+    const deg = countNodeOpenDegree(v, adjList, openSet);
+    const degScore = deg === 1 ? 1000 : (deg === 0 ? 800 : (deg === 2 ? 400 : 0));
+    const distScore = distArr && distArr[v] >= 0 ? distArr[v] : 0;
+    const score = degScore + distScore;
+    if (score > bestScore) {
+      bestScore = score;
+      best = v;
+    }
+  }
+  return best;
+}
+
+function verifyStarAtPathEnd(nodeCount, fullAdj, inChamber, openSet, insideDoorId, outsideDoorId, portalSet = null) {
+  const expectedKey = edgeKey(insideDoorId, outsideDoorId);
+  let boundaryDoors = 0;
+  let matchedExpected = false;
+  for (let u = 0; u < nodeCount; u++) {
+    const nbrs = fullAdj[u];
+    for (let i = 0; i < nbrs.length; i++) {
+      const v = nbrs[i];
+      if (u >= v) continue;
+      if (inChamber[u] !== inChamber[v] && openSet.has(edgeKey(u, v))) {
+        boundaryDoors++;
+        if (edgeKey(u, v) === expectedKey) matchedExpected = true;
+      }
+    }
+  }
+  const starDoorOutsideDegree = countNodeOpenDegree(outsideDoorId, fullAdj, openSet);
+  const portalOk = !portalSet || !portalSet.has(outsideDoorId);
+  return {
+    starAtPathEndOk: boundaryDoors === 1 && matchedExpected && starDoorOutsideDegree === 2 && portalOk,
+    starDoorOutsideDegree,
+    starBoundaryDoors: boundaryDoors
+  };
+}
+
 function solveTwoLayerBfs(nodeCount, fullAdj, openSetA, openSetB, portalIds, startIdA, goalIdB) {
   const total = nodeCount * 2;
   const portalSet = portalIds instanceof Set ? portalIds : new Set(portalIds);
@@ -624,6 +701,7 @@ function buildTwoSidedCoupledMaze({
   activeAdjB,
   startIdA,
   goalApproachIdB,
+  goalSeedB = null,
   portalCandidates,
   getCoord,
   getSeedsA,
@@ -632,26 +710,35 @@ function buildTwoSidedCoupledMaze({
   rng,
   allowFiveFlips = true
 }) {
+  // Reserve goalApproachIdB out of Side B carving so the star doorway is guaranteed degree-2 (no bypass branch)
+  const activeSetBMain = new Set(activeSetB);
+  activeSetBMain.delete(goalApproachIdB);
+  const activeAdjBMain = filterAdjToRegion(activeSetBMain, activeAdjB, nodeCount);
+  const resolvedGoalSeedB = (goalSeedB != null && activeSetBMain.has(goalSeedB))
+    ? goalSeedB
+    : activeAdjB[goalApproachIdB].find((v) => activeSetBMain.has(v));
+
   const maxPortals = Math.max(1, Math.min(6, Math.floor(portalCandidates.length / 6)));
   const H = clamp(Math.round(Number(portalCount) || 1), 1, Math.max(1, maxPortals));
-  const minPlayable = Math.min(activeSetA.size, activeSetB.size);
+  const minPlayable = Math.min(activeSetA.size, activeSetBMain.size);
 
   let F_start = 1;
   if (allowFiveFlips && H >= 5 && minPlayable >= 36) F_start = 5;
   else if (H >= 3 && minPlayable >= 16) F_start = 3;
 
   const startCoord = getCoord(startIdA);
-  const goalCoord = getCoord(goalApproachIdB);
+  const goalCoord = getCoord(resolvedGoalSeedB);
 
   let regionsA = null;
   let regionsB = null;
   let solutionPortals = [];
   let chosenF = 1;
+  let goalRegionInPortal = null;
 
   for (let F = F_start; F >= 1; F -= 2) {
     if (F === 1) {
       regionsA = [new Set(activeSetA)];
-      regionsB = [new Set(activeSetB)];
+      regionsB = [new Set(activeSetBMain)];
       chosenF = 1;
       solutionPortals = [];
       break;
@@ -665,11 +752,11 @@ function buildTwoSidedCoupledMaze({
       if (!seedsA || !seedsB || seedsA.length !== K || seedsB.length !== K) continue;
 
       const regA = partitionGridIntoRegions(activeSetA, activeAdjA, seedsA, rng);
-      const regB = partitionGridIntoRegions(activeSetB, activeAdjB, seedsB, rng);
-      if (!regA[0].has(startIdA) || !regB[K - 1].has(goalApproachIdB)) continue;
+      const regB = partitionGridIntoRegions(activeSetBMain, activeAdjBMain, seedsB, rng);
+      if (!regA[0].has(startIdA) || !regB[K - 1].has(resolvedGoalSeedB)) continue;
 
       // Zigzag overlap patch sequence:
-      // p0: A0âˆ©B0, p1: A1âˆ©B0, p2: A1âˆ©B1, (p3: A2âˆ©B1, p4: A2âˆ©B2)
+      // p0: A0∩B0, p1: A1∩B0, p2: A1∩B1, (p3: A2∩B1, p4: A2∩B2)
       const pairs = [[0, 0], [1, 0], [1, 1]];
       if (K >= 3) pairs.push([2, 1], [2, 2]);
 
@@ -697,6 +784,7 @@ function buildTwoSidedCoupledMaze({
         regionsA = regA;
         regionsB = regB;
         solutionPortals = picked;
+        goalRegionInPortal = picked[picked.length - 1];
         chosenF = F;
         found = true;
         break;
@@ -714,9 +802,9 @@ function buildTwoSidedCoupledMaze({
   // For F = 1, build base spanning trees first so we can place the single portal maximally far from BOTH endpoints!
   if (chosenF === 1) {
     const tmpA = buildSpanningTree(regionsA[0], filterAdjToRegion(regionsA[0], activeAdjA, nodeCount), startIdA, rng);
-    const tmpB = buildSpanningTree(regionsB[0], filterAdjToRegion(regionsB[0], activeAdjB, nodeCount), goalApproachIdB, rng);
+    const tmpB = buildSpanningTree(regionsB[0], filterAdjToRegion(regionsB[0], activeAdjBMain, nodeCount), resolvedGoalSeedB, rng);
     const distA = computeTreeDistances(nodeCount, fullAdj, tmpA, startIdA);
-    const distB = computeTreeDistances(nodeCount, fullAdj, tmpB, goalApproachIdB);
+    const distB = computeTreeDistances(nodeCount, fullAdj, tmpB, resolvedGoalSeedB);
 
     let bestId = -1;
     let bestScore = -Infinity;
@@ -736,12 +824,13 @@ function buildTwoSidedCoupledMaze({
       portalIds.push(bestId);
       usedPortals.add(bestId);
       existingCoords.push(getCoord(bestId));
+      goalRegionInPortal = bestId;
     }
   }
 
   // Carve D = H - chosenF walled-off decoy pockets so extra holes create dead-end traps (zero shortcuts!)
   const protectedA = new Set([startIdA, ...portalIds]);
-  const protectedB = new Set([goalApproachIdB, ...portalIds]);
+  const protectedB = new Set([resolvedGoalSeedB, ...portalIds]);
   const decoyPockets = [];
   const targetDecoys = Math.max(0, H - chosenF);
 
@@ -765,7 +854,7 @@ function buildTwoSidedCoupledMaze({
 
       for (const hostSide of sideOrder) {
         const hostRegs = hostSide === 'B' ? regionsB : regionsA;
-        const hostAdj = hostSide === 'B' ? activeAdjB : activeAdjA;
+        const hostAdj = hostSide === 'B' ? activeAdjBMain : activeAdjA;
         const hostProt = hostSide === 'B' ? protectedB : protectedA;
         const oppProt = hostSide === 'B' ? protectedA : protectedB;
         const regIdx = findOwnerRegion(hostRegs, cand);
@@ -797,7 +886,7 @@ function buildTwoSidedCoupledMaze({
     const regAdj = filterAdjToRegion(regSet, baseAdj, nodeCount);
     const seed = excludeSet && regSet.has(startIdA)
       ? startIdA
-      : (excludeSet && regSet.has(goalApproachIdB) ? goalApproachIdB : regSet.values().next().value);
+      : (excludeSet && regSet.has(resolvedGoalSeedB) ? resolvedGoalSeedB : regSet.values().next().value);
     const tree = buildSpanningTree(regSet, regAdj, seed, rng);
     for (const k of tree) destOpenSet.add(k);
   };
@@ -806,12 +895,25 @@ function buildTwoSidedCoupledMaze({
     carveRegion(regionsA[i], activeAdjA, openSetA, protectedA);
   }
   for (let i = 0; i < regionsB.length; i++) {
-    carveRegion(regionsB[i], activeAdjB, openSetB, protectedB);
+    carveRegion(regionsB[i], activeAdjBMain, openSetB, protectedB);
   }
   for (const dp of decoyPockets) {
-    const baseAdj = dp.side === 'B' ? activeAdjB : activeAdjA;
+    const baseAdj = dp.side === 'B' ? activeAdjBMain : activeAdjA;
     const dest = dp.side === 'B' ? openSetB : openSetA;
     carveRegion(dp.cells, baseAdj, dest, new Set([dp.entry]));
+  }
+
+  // Attach goalApproachIdB as a strict leaf (1 edge into the final Side B region) so the star is always at a path end
+  const goalReg = regionsB[regionsB.length - 1];
+  const goalRegAdj = filterAdjToRegion(goalReg, activeAdjBMain, nodeCount);
+  const distOrigin = (goalRegionInPortal != null && goalReg.has(goalRegionInPortal))
+    ? goalRegionInPortal
+    : resolvedGoalSeedB;
+  const distGoalReg = computeTreeDistances(nodeCount, goalRegAdj, openSetB, distOrigin);
+  const goalAttachCands = activeAdjB[goalApproachIdB].filter((v) => goalReg.has(v));
+  const bestGoalNbr = pickBestLeafAttachment(goalApproachIdB, goalAttachCands, goalRegAdj, openSetB, distGoalReg);
+  if (bestGoalNbr !== -1) {
+    openSetB.add(edgeKey(goalApproachIdB, bestGoalNbr));
   }
 
   return { openSetA, openSetB, portalIds, targetFlips: chosenF };
@@ -965,6 +1067,14 @@ export function generateRectMazeGraph(params = {}) {
     }
 
     const goalApproachIdB = cellId(chamberDoorC, chamberDoorOutsideR);
+    const prefGoalNbrId = (chamberDoorOutsideR + 1 < rows && !inChamber[cellId(chamberDoorC, chamberDoorOutsideR + 1)])
+      ? cellId(chamberDoorC, chamberDoorOutsideR + 1)
+      : -1;
+    const goalSeedB = (prefGoalNbrId !== -1 && activeAdjB[goalApproachIdB].includes(prefGoalNbrId))
+      ? prefGoalNbrId
+      : activeAdjB[goalApproachIdB][0];
+    const activeSetBNoDoor = new Set(activeSetB);
+    activeSetBNoDoor.delete(goalApproachIdB);
 
     const adjBlock = new Set();
     if (nodeCount >= 25) {
@@ -973,14 +1083,14 @@ export function generateRectMazeGraph(params = {}) {
     }
     const portalCandidates = [];
     for (let u = 0; u < nodeCount; u++) {
-      if (inChamber[u] || u === entranceId) continue;
+      if (inChamber[u] || u === entranceId || u === goalApproachIdB) continue;
       if (adjBlock.has(u)) continue;
       portalCandidates.push(u);
     }
     if (portalCandidates.length < portalCount) {
       portalCandidates.length = 0;
       for (let u = 0; u < nodeCount; u++) {
-        if (!inChamber[u] && u !== entranceId) {
+        if (!inChamber[u] && u !== entranceId && u !== goalApproachIdB) {
           portalCandidates.push(u);
         }
       }
@@ -1013,12 +1123,12 @@ export function generateRectMazeGraph(params = {}) {
     const getSeedsB = (K, attempt) => {
       const jit = attempt === 0 ? 0 : (attempt % 2 === 1 ? 1 : -1) * Math.ceil(attempt / 2);
       if (K === 2) {
-        const s0 = pickNearestValid(0, clamp(Math.floor(rows / 2) + jit, 0, rows - 1), activeSetB, new Set([goalApproachIdB]));
-        return [s0, goalApproachIdB];
+        const s0 = pickNearestValid(0, clamp(Math.floor(rows / 2) + jit, 0, rows - 1), activeSetBNoDoor, new Set([goalSeedB]));
+        return [s0, goalSeedB];
       }
-      const s0 = pickNearestValid(0, clamp(Math.floor(rows * 0.45) + jit, 0, rows - 1), activeSetB, new Set([goalApproachIdB]));
-      const s1 = pickNearestValid(cols - 1, clamp(Math.floor(rows * 0.55) - jit, 0, rows - 1), activeSetB, new Set([goalApproachIdB, s0]));
-      return [s0, s1, goalApproachIdB];
+      const s0 = pickNearestValid(0, clamp(Math.floor(rows * 0.45) + jit, 0, rows - 1), activeSetBNoDoor, new Set([goalSeedB]));
+      const s1 = pickNearestValid(cols - 1, clamp(Math.floor(rows * 0.55) - jit, 0, rows - 1), activeSetBNoDoor, new Set([goalSeedB, s0]));
+      return [s0, s1, goalSeedB];
     };
 
     const rng = createSeededRng(seed);
@@ -1031,6 +1141,7 @@ export function generateRectMazeGraph(params = {}) {
       activeAdjB,
       startIdA: entranceId,
       goalApproachIdB,
+      goalSeedB,
       portalCandidates,
       getCoord: (id) => {
         const cr = idToCR(id);
@@ -1043,7 +1154,7 @@ export function generateRectMazeGraph(params = {}) {
       allowFiveFlips: true
     });
 
-    openSetB.add(edgeKey(cellId(chamberDoorC, chamberDoorInsideR), cellId(chamberDoorC, chamberDoorOutsideR)));
+    openSetB.add(edgeKey(goalId, goalApproachIdB));
     for (let r = r0; r <= r1; r++) {
       for (let c = c0; c <= c1; c++) {
         const u = cellId(c, r);
@@ -1051,6 +1162,15 @@ export function generateRectMazeGraph(params = {}) {
         if (r < r1) openSetB.add(edgeKey(u, cellId(c, r + 1)));
       }
     }
+    const starCheckB = verifyStarAtPathEnd(
+      nodeCount,
+      fullAdj,
+      inChamber,
+      openSetB,
+      goalId,
+      goalApproachIdB,
+      new Set(portalIds)
+    );
 
     const emitRectWalls = (openSet, useChamber) => {
       const segs = [];
@@ -1189,6 +1309,8 @@ export function generateRectMazeGraph(params = {}) {
       chamberWidthMm,
       chamberDepthMm,
       chamberDoorPos,
+      starAtPathEndOk: starCheckB.starAtPathEndOk,
+      starDoorOutsideDegree: starCheckB.starDoorOutsideDegree,
       chamberBounds: {
         xMin: xLeft + c0 * pitchX,
         xMax: xLeft + c1 * pitchX + channelW_x,
@@ -1229,11 +1351,57 @@ export function generateRectMazeGraph(params = {}) {
   }
 
   const rng = createSeededRng(seed);
-  const openSet = buildSpanningTree(activeSet, activeAdj, entranceId, rng);
+  let openSet = buildSpanningTree(activeSet, activeAdj, entranceId, rng);
 
-  // Open EXACTLY ONE doorway into the central star chamber on its north wall
-  const insideDoorId = cellId(chamberDoorC, chamberDoorInsideR);
-  const outsideDoorId = cellId(chamberDoorC, chamberDoorOutsideR);
+  // Choose a doorway into the central star chamber that sits strictly at the END of a path (no bypass branch)
+  let insideDoorId = cellId(chamberDoorC, chamberDoorInsideR);
+  let outsideDoorId = cellId(chamberDoorC, chamberDoorOutsideR);
+  const boundaryPairs = [];
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const u = cellId(c, r);
+      const nbrs = fullAdj[u];
+      for (let i = 0; i < nbrs.length; i++) {
+        const v = nbrs[i];
+        if (!inChamber[v] && v !== entranceId) {
+          boundaryPairs.push({ insideId: u, outsideId: v });
+        }
+      }
+    }
+  }
+  const distFromStart = computeTreeDistances(nodeCount, fullAdj, openSet, entranceId);
+  let bestLeafPair = null;
+  let bestLeafScore = -Infinity;
+  for (let i = 0; i < boundaryPairs.length; i++) {
+    const p = boundaryPairs[i];
+    if (countNodeOpenDegree(p.outsideId, activeAdj, openSet) !== 1) continue;
+    const d = distFromStart[p.outsideId] >= 0 ? distFromStart[p.outsideId] : 0;
+    const runBonus = Math.min(4, measureLeafCorridorRun(p.outsideId, activeAdj, openSet)) * 2.5;
+    const score = d + runBonus;
+    if (score > bestLeafScore) {
+      bestLeafScore = score;
+      bestLeafPair = p;
+    }
+  }
+  if (bestLeafPair) {
+    insideDoorId = bestLeafPair.insideId;
+    outsideDoorId = bestLeafPair.outsideId;
+  } else {
+    // Fallback: reserve default outsideDoorId out of tree generation and attach via exactly 1 edge
+    const activeSetNoDoor = new Set(activeSet);
+    activeSetNoDoor.delete(outsideDoorId);
+    const activeAdjNoDoor = filterAdjToRegion(activeSetNoDoor, activeAdj, nodeCount);
+    openSet = buildSpanningTree(activeSetNoDoor, activeAdjNoDoor, entranceId, rng);
+    const distNoDoor = computeTreeDistances(nodeCount, activeAdjNoDoor, openSet, entranceId);
+    const attachCands = activeAdj[outsideDoorId].filter((v) => activeSetNoDoor.has(v));
+    const bestNbr = pickBestLeafAttachment(outsideDoorId, attachCands, activeAdjNoDoor, openSet, distNoDoor);
+    if (bestNbr !== -1) {
+      openSet.add(edgeKey(outsideDoorId, bestNbr));
+    }
+  }
+
+  // Open EXACTLY ONE doorway into the central star chamber at the chosen dead-end cell
+  const finalGoalId = insideDoorId;
   openSet.add(edgeKey(insideDoorId, outsideDoorId));
   // Connect all interior chamber cells into one open Star Sanctuary
   for (let r = r0; r <= r1; r++) {
@@ -1243,6 +1411,7 @@ export function generateRectMazeGraph(params = {}) {
       if (r < r1) openSet.add(edgeKey(u, cellId(c, r + 1)));
     }
   }
+  const starCheck = verifyStarAtPathEnd(nodeCount, fullAdj, inChamber, openSet, insideDoorId, outsideDoorId, null);
 
   const openEdges = [];
   for (let r = 0; r < rows; r++) {
@@ -1312,7 +1481,7 @@ export function generateRectMazeGraph(params = {}) {
   const ballStartPos = cellCenter(entranceC, entranceR);
 
   // Solve shortest path via BFS
-  const bfsPath = solveBfs(nodeCount, fullAdj, openSet, entranceId, goalId);
+  const bfsPath = solveBfs(nodeCount, fullAdj, openSet, entranceId, finalGoalId);
   const solutionWaypointsMm = [];
   if (bfsPath.length > 0) {
     if (!captiveBall) {
@@ -1327,7 +1496,8 @@ export function generateRectMazeGraph(params = {}) {
 
   const solutionSteps = Math.max(0, bfsPath.length - 1);
   const unreachableCells = countUnreachableCells(nodeCount, fullAdj, openSet, entranceId, null);
-  const chamberDoorPos = cellCenter(chamberDoorC, chamberDoorOutsideR);
+  const outCR = idToCR(outsideDoorId);
+  const chamberDoorPos = cellCenter(outCR.c, outCR.r);
   const chamberBounds = {
     xMin: xLeft + c0 * pitchX,
     xMax: xLeft + c1 * pitchX + channelW_x,
@@ -1340,6 +1510,8 @@ export function generateRectMazeGraph(params = {}) {
     captiveBall,
     ballStartPos,
     unreachableCells,
+    starAtPathEndOk: starCheck.starAtPathEndOk,
+    starDoorOutsideDegree: starCheck.starDoorOutsideDegree,
     sizeMm: S,
     widthMm: W,
     depthMm: D,

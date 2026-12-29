@@ -10,15 +10,15 @@ import {
   auditMazeConnectivity,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=18';
+} from './mazeGenerators.js?v=19';
 import {
   encodeMazeToCompactParam,
   decodeCompactMazeParam,
   buildCanonicalQrUrl
-} from './qrCode.js?v=18';
-import { buildStylusModel } from './stylusGenerator.js?v=18';
-import { buildChainModel } from './chainGenerator.js?v=18';
-import { initIntroModal } from './introModal.js?v=18';
+} from './qrCode.js?v=19';
+import { buildStylusModel } from './stylusGenerator.js?v=19';
+import { buildChainModel } from './chainGenerator.js?v=19';
+import { initIntroModal } from './introModal.js?v=19';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -1972,7 +1972,8 @@ window.__mazeStudioTest = {
         if (g) g.dispose();
       }
 
-      const pass = mazeCheck.ok && baseOk && wallOk && markerOk && ballOk && startPocketOk && qrOk && chainOk && starGoalReachable && zeroDeadSpaceOk && twoSidedOk && stylusCheck.ok && tipFits && solvable && arrowAligned;
+      const starAtPathEndOk = Boolean(maze.graph.starAtPathEndOk && maze.graph.starDoorOutsideDegree === 2);
+      const pass = mazeCheck.ok && baseOk && wallOk && markerOk && ballOk && startPocketOk && qrOk && chainOk && starGoalReachable && starAtPathEndOk && zeroDeadSpaceOk && twoSidedOk && stylusCheck.ok && tipFits && solvable && arrowAligned;
       return {
         name,
         pass,
@@ -1991,6 +1992,8 @@ window.__mazeStudioTest = {
         qrMetrics: maze.qrMetrics,
         qrCheck,
         starGoalReachable,
+        starAtPathEndOk,
+        starDoorOutsideDegree: maze.graph.starDoorOutsideDegree,
         unreachableCells: maze.graph.unreachableCells,
         zeroDeadSpaceOk,
         connAudit,
