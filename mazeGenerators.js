@@ -4,8 +4,8 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph } from './mazeAlgorithms.js?v=17';
-import { buildCanonicalQrUrl, generateQrMatrix } from './qrCode.js?v=17';
+import { generateRectMazeGraph } from './mazeAlgorithms.js?v=18';
+import { buildCanonicalQrUrl, generateQrMatrix } from './qrCode.js?v=18';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -447,6 +447,35 @@ function makeSouthRoundedRectPoly(x0, y0, x1, y1, radius, cornerSegs = 6) {
   pts.push({ x: x1, y: y1 });
   pts.push({ x: x0, y: y1 });
   return pts;
+}
+
+function buildSmoothCorbelGeometry(topPoly, botPoly, zTop, zBot) {
+  if (!topPoly || !botPoly || topPoly.length < 3 || topPoly.length !== botPoly.length || zTop - zBot < 1e-4) {
+    return null;
+  }
+  const M = topPoly.length;
+  const top3 = topPoly.map((p) => [p.x, zTop, -p.y]);
+  const bot3 = botPoly.map((p) => [p.x, zBot, -p.y]);
+  const positions = [];
+  const pushTri = (a, b, c) => {
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  };
+  // Top cap (+Y outward) & Bottom cap (-Y outward)
+  for (let i = 1; i < M - 1; i++) {
+    pushTri(top3[0], top3[i], top3[i + 1]);
+    pushTri(bot3[0], bot3[i + 1], bot3[i]);
+  }
+  // Continuous sloped side loft (outward normals)
+  for (let i = 0; i < M; i++) {
+    const inext = (i + 1) % M;
+    pushTri(bot3[i], bot3[inext], top3[inext]);
+    pushTri(bot3[i], top3[inext], top3[i]);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  return geo;
 }
 
 function makeCirclePoly(cx, cy, r, segs = 96) {
@@ -1068,11 +1097,15 @@ export function buildMazePrintModel(cfg = {}) {
     );
   } else {
     // Captive Ball / 2-Sided Start Arrow Bay: sleek Side-A-only rounded pocket with stepped floor divot
+    const R_ball = ballMetrics.ballRadiusMm;
     const pocketHalfW = graph.channelW_x * 0.5;
-    const pocketLen = Number(Math.max(ballMetrics.ballDiameterMm + 0.4, Math.min(graph.channelW_y * 0.90, 9.6)).toFixed(2));
+    const pocketLen = Number(
+      Math.max(R_ball + 1.2, Math.min(ballMetrics.ballDiameterMm * 0.78, 7.4)).toFixed(2)
+    );
     const yPocketTop = graph.yBottom;
     const yPocketMin = Number((yPocketTop - pocketLen).toFixed(3));
-    const yPocketCenter = Number((yPocketTop - pocketLen * 0.5).toFixed(3));
+    // Resting ball center when nestled against the curved back of the pocket
+    const yPocketCenter = Number(Math.min(yPocketTop - 0.6, yPocketMin + R_ball + 0.25).toFixed(3));
     const bayOuterYMin = Number((yPocketMin - T_out).toFixed(3));
     const bayHalfW = Number((pocketHalfW + T_out).toFixed(3));
     const southExt = Number(Math.max(0, -D * 0.5 - bayOuterYMin).toFixed(3));
@@ -1218,27 +1251,25 @@ export function buildMazePrintModel(cfg = {}) {
       )
     ];
 
-    // Support-free 45-degree underside corbel supporting Side-A-only Start Arrow Bay (keeps Side B bottom clean!)
+    // Smooth support-free <=38-deg underside corbel supporting Side-A-only Start Arrow Bay (zero steps, minimal material)
     const southExt = graph.southTabProtrusionMm;
     if (southTabPoly && southExt > 0.1) {
       const bayHW = graph.southTabHalfWidthMm;
-      const K_corbel = 8;
-      const zCorbelBot = Math.max(0, midBot - southExt);
+      const yNorth = -D * 0.5 + T_out * 0.65;
+      const yTopSouth = -D * 0.5 - southExt;
+      const yBotSouth = -D * 0.5;
+      // 38-deg overhang from vertical (tan(38 deg) ≈ 0.78 => rise = 1.28 * run)
+      const idealCorbelH = southExt / 0.78;
+      const zCorbelBot = Math.max(0, Number((midBot - idealCorbelH).toFixed(3)));
       const corbelH = midBot - zCorbelBot;
-      const tabPaths = toClipperPaths([southTabPoly]);
-      for (let j = 1; j <= K_corbel; j++) {
-        const z0 = zCorbelBot + ((j - 1) / K_corbel) * corbelH - (j > 1 ? 0.03 : 0);
-        const z1 = zCorbelBot + (j / K_corbel) * corbelH + (j === K_corbel ? sink : 0);
-        const extJ = (j / K_corbel) * southExt;
-        const clipRect = toClipperPaths([
-          makeRectPoly(entCx - bayHW - 1, -D * 0.5 - extJ, entCx + bayHW + 1, -D * 0.5 + T_out * 0.65)
-        ]);
-        const slicePaths = clipperExecutePaths(CL.ClipType.ctIntersection, tabPaths, clipRect);
-        if (slicePaths.length) {
-          const sGeo = extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, slicePaths), z0, z1);
-          if (sGeo) baseGeos.push(sGeo);
-        }
-      }
+      const sideTaper = Math.min(bayHW * 0.38, corbelH * 0.45);
+      const footHW = Math.max(1.8, Number((bayHW - sideTaper).toFixed(3)));
+      const rTop = Math.max(0.06, Math.min(3.4, bayHW * 0.45, (yNorth - yTopSouth) * 0.42));
+      const rBot = Math.max(0.06, Math.min(0.30, footHW * 0.25, (yNorth - yBotSouth) * 0.35));
+      const topCorbelPoly = makeSouthRoundedRectPoly(entCx - bayHW, yTopSouth, entCx + bayHW, yNorth, rTop, 6);
+      const botCorbelPoly = makeSouthRoundedRectPoly(entCx - footHW, yBotSouth, entCx + footHW, yNorth, rBot, 6);
+      const corbelGeo = buildSmoothCorbelGeometry(topCorbelPoly, botCorbelPoly, midBot + sink, zCorbelBot);
+      if (corbelGeo) baseGeos.push(corbelGeo);
     }
     const baseGeo = concatNonIndexedGeometries(baseGeos);
 

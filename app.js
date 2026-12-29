@@ -10,15 +10,15 @@ import {
   auditMazeConnectivity,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=17';
+} from './mazeGenerators.js?v=18';
 import {
   encodeMazeToCompactParam,
   decodeCompactMazeParam,
   buildCanonicalQrUrl
-} from './qrCode.js?v=17';
-import { buildStylusModel } from './stylusGenerator.js?v=17';
-import { buildChainModel } from './chainGenerator.js?v=17';
-import { initIntroModal } from './introModal.js?v=17';
+} from './qrCode.js?v=18';
+import { buildStylusModel } from './stylusGenerator.js?v=18';
+import { buildChainModel } from './chainGenerator.js?v=18';
+import { initIntroModal } from './introModal.js?v=18';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -2086,6 +2086,12 @@ window.__mazeStudioTest = {
       state.showStylus = false;
       state.showSolution = false;
       applyMaterialPalette();
+    } else if (shotMode === 'twosided_corbel_side') {
+      applySnapshotToState(PRESETS['two-sided-flip']);
+      state.viewMode = 'layers';
+      state.showStylus = false;
+      state.showSolution = false;
+      applyMaterialPalette();
     } else if (shotMode === 'qr_top') {
       applySnapshotToState(PRESETS['qr-wall']);
       state.viewMode = 'top';
@@ -2197,6 +2203,10 @@ window.__mazeStudioTest = {
     } else if (shotMode === 'twosided_pocket_studio' && camera && orbit) {
       orbit.target.set(0, 12, 62);
       camera.position.set(16, 48, 108);
+      orbit.update();
+    } else if (shotMode === 'twosided_corbel_side' && camera && orbit) {
+      orbit.target.set(0, 8, 62);
+      camera.position.set(34, 9, 98);
       orbit.update();
     }
 
