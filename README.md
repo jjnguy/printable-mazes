@@ -7,11 +7,10 @@ Once GitHub Pages finishes deploying, the generator is hosted at:
 **https://jjnguy.github.io/printable-mazes/**
 
 ## Features
-- **Square Long-Winding Mazes:** Generate deterministic seeded square mazes (50–210 mm, 5–32 cells) with a multi-tendril backtracker, anti-stub scoring, short-stub grafting for extended dead-ends, and fixed print-tuned wall dimensions (1.6 mm inner walls, 2.2 mm outer rim, 2.0 mm base floor, 4.0 mm wall height).
-- **Hybrid Debossed QR Code Share Link:** Optionally embed a scannable QR code linking right back to the maker website with the exact maze configuration (`?m=...`, seed & maze options only — excludes stylus and chain): debossed flat into the **bottom face** on 1-sided mazes (zero extra width, large modules) or etched **vertically into a slightly thickened (+1.0 mm) left side wall** on 2-sided mazes. Exports a separate `part_qr_inlay.stl` for contrasting AMS/MMU prints.
+- **Square Long-Winding Mazes:** Generate deterministic seeded square mazes (50–210 mm, 5–32 cells) with a multi-tendril backtracker, anti-stub scoring, short-stub grafting for extended dead-ends, and fixed print-tuned wall dimensions (1.2 mm inner walls, 1.6 mm outer rim, 1.4 mm base floor, 3.0 mm standard wall height).
 - **Central Star Sanctuary Goal:** Every maze leads to a symmetric single-door central star sanctuary (raised 5-pointed star floor badge on standard mazes, carved Star Window roof on captive-ball/2-sided mazes) with bottom-center or bottom-left corner entrance placement.
 - **Print-in-Place Captive Rolling Ball & 2-Sided Mode:** Optional captive ball with fixed 0.22 mm Z-gap, support-free 45° retaining lip, constant-width slot, Star Window roof, **Side-A-only Start Arrow nestling pocket with stepped floor divot** (ball prints right in front so it dislodges cleanly), and coupled 2-sided flip mazes with 1–6 square transfer chutes.
-- **Matching Auto-Fitted Tracing Stylus & Optional Tether Chain:** Generate a matching support-free stylus (kept locally in the app/exports, excluded from QR/share URLs) and optional one-pass Hopf-linked tether chain.
+- **Matching Auto-Fitted Tracing Stylus & Optional Tether Chain:** Generate a matching support-free stylus (kept locally in the app/exports, excluded from share URLs) and optional one-pass Hopf-linked tether chain.
 - **Preview-Only 3D Solution Path Ribbon:** Visualize the solution path of the maze.
 - **5 Filament Palettes, Layer Color-Swap Preview:** Choose from 5 color palettes and preview color swaps.
 - **100-Step Persisted Undo/Redo:** Easily undo or redo up to 100 steps.

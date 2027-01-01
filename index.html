@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-  <title>Printable Mazes Studio — 3D-Printable Square Maze &amp; QR STL Generator</title>
+  <title>Printable Mazes Studio — 3D-Printable Flat Maze &amp; Tracing Stylus STL Generator</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=19" />
+  <link rel="stylesheet" href="styles.css?v=20" />
   <script type="importmap">
   {
     "imports": {
@@ -19,7 +19,6 @@
   </script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/clipper-lib@6.4.2/clipper.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -98,7 +97,6 @@
             <button type="button" class="chip-btn" data-preset="expert-24">Expert 24×24</button>
             <button type="button" class="chip-btn" data-preset="captive-ball">⚪ Ball Roller</button>
             <button type="button" class="chip-btn" data-preset="two-sided-flip">🔄 2-Sided Flip</button>
-            <button type="button" class="chip-btn" data-preset="qr-wall">📱 QR Wall</button>
             <button type="button" class="chip-btn" data-preset="chained-travel">🔗 Chained Travel</button>
           </div>
         </section>
@@ -183,7 +181,7 @@
             🌀 Maze &amp; Size
           </button>
           <button type="button" id="btnMobileRight" class="drawer-pill drawer-pill-accent">
-            ⚙️ Walls &amp; Stylus
+            ⚙️ Ball &amp; Stylus
           </button>
         </div>
 
@@ -212,52 +210,28 @@
             <input type="checkbox" id="chkWireframe" />
             <span>🕸️ Wireframe</span>
           </label>
-          <button id="btnFlipView" class="mini-btn hidden-control" type="button" title="Flip plate to inspect Bottom QR or Side B">🔄 Flip Side</button>
+          <button id="btnFlipView" class="mini-btn hidden-control" type="button" title="Flip plate to inspect Side B (Goal)">🔄 Flip Side</button>
           <button id="btnResetCamera" class="mini-btn" type="button">🎥 Reset View</button>
         </div>
 
         <div id="statusToast" class="status-toast hidden">Ready</div>
       </main>
 
-      <!-- Right Sidebar: Walls, Goal Details & Tracing Stylus -->
+      <!-- Right Sidebar: Ball, Stylus & Tether Chain -->
       <aside id="panelRight" class="panel panel-right">
         <div class="mobile-sheet-header">
-          <strong>⚙️ QR, Ball &amp; Stylus</strong>
+          <strong>⚙️ Ball &amp; Stylus</strong>
           <button type="button" class="sheet-close-btn" data-close-sheet>✕ Done</button>
         </div>
 
-        <!-- 1. Side-Wall QR Code -->
-        <section class="card">
-          <div class="card-header">
-            <h2>📱 QR Code Share Link</h2>
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span class="badge-pill" id="qrBadge">Off</span>
-              <button id="btnResetAll" class="btn-link" type="button" title="Reset options to defaults">Reset Defaults</button>
-            </div>
-          </div>
-          <label class="toggle-inline">
-            <input type="checkbox" id="chkQrCode" />
-            <span>Embed Debossed QR Code (Bottom on 1-Sided, Side Wall on 2-Sided)</span>
-          </label>
-          <div id="qrControlsGroup" class="controls-body disabled">
-            <small class="hint" id="qrFitHint">1-sided mazes deboss the QR flat on the bottom face (zero extra width, large scannable modules). 2-sided mazes etch the QR vertically into a slightly thickened (+1.0 mm) left side wall.</small>
-            <input
-              type="text"
-              id="qrUrlPreview"
-              class="qr-url-preview"
-              readonly
-              aria-label="Encoded QR link URL"
-              value=""
-              placeholder="Enable QR code to preview encoded URL"
-            />
-          </div>
-        </section>
-
-        <!-- 2. Captive Rolling Ball -->
+        <!-- 1. Captive Rolling Ball -->
         <section class="card">
           <div class="card-header">
             <h2>⚪ Captive Rolling Ball</h2>
-            <span class="badge-pill" id="ballBadge">Off</span>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="badge-pill" id="ballBadge">Off</span>
+              <button id="btnResetAll" class="btn-link" type="button" title="Reset options to defaults">Reset Defaults</button>
+            </div>
           </div>
           <label class="toggle-inline">
             <input type="checkbox" id="chkCaptiveBall" />
@@ -387,10 +361,10 @@
           </div>
           <div class="intro-feat">
             <div class="intro-feat-head">
-              <span class="intro-feat-icon">📱</span>
-              <strong>QR Code Sharing</strong>
+              <span class="intro-feat-icon">🔄</span>
+              <strong>2-Sided Flip Mazes</strong>
             </div>
-            <p>Embed a scannable QR code on the bottom face (1-sided) or vertically in the left side wall (2-sided) linking right back to that exact maze.</p>
+            <p>Print two coupled captive-ball mazes on one shared plate with 1–6 square transfer chutes and mandatory flips.</p>
           </div>
           <div class="intro-feat">
             <div class="intro-feat-head">
@@ -413,7 +387,7 @@
         <h3>How to Use It</h3>
         <ol>
           <li><span><strong>Choose seed &amp; size:</strong> Roll a seed, adjust size, complexity, and entrance placement.</span></li>
-          <li><span><strong>Add optional features:</strong> Enable the side-wall QR code, captive rolling ball, or 2-sided flip maze.</span></li>
+          <li><span><strong>Add optional features:</strong> Enable the captive rolling ball or 2-sided flip maze.</span></li>
           <li><span><strong>Check the stylus fit:</strong> Preview the side-by-side stylus (or optional one-pass tether chain) and solution ribbon.</span></li>
           <li><span><strong>Download &amp; print:</strong> Export Maze STL, Stylus STL, or the full multi-color ZIP with print guide.</span></li>
         </ol>
@@ -439,13 +413,12 @@
       <li><a href="https://github.com/mrdoob/three.js" target="_blank" rel="noopener noreferrer">Three.js</a> (3D WebGL rendering &amp; geometry utilities)</li>
       <li><a href="https://sourceforge.net/projects/jsclipper/" target="_blank" rel="noopener noreferrer">Javascript Clipper</a> (2D polygon booleans &amp; wall offsetting)</li>
       <li><a href="https://github.com/Stuk/jszip" target="_blank" rel="noopener noreferrer">JSZip</a> (Multi-part AMS/MMU ZIP exports)</li>
-      <li><a href="https://github.com/kazuhikoarase/qrcode-generator" target="_blank" rel="noopener noreferrer">qrcode-generator</a> (MIT — side-wall QR code matrix generation)</li>
       <li><a href="https://fonts.google.com/specimen/Inter" target="_blank" rel="noopener noreferrer">Inter</a> (UI typography via Google Fonts)</li>
     </ul>
     <p>Project license: <a href="https://github.com/jjnguy/printable-mazes/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GNU General Public License v3.0 (GPL-3.0)</a></p>
     <form method="dialog"><button class="btn btn-secondary" type="submit">Close</button></form>
   </dialog>
 
-  <script type="module" src="app.js?v=19"></script>
+  <script type="module" src="app.js?v=20"></script>
 </body>
 </html>

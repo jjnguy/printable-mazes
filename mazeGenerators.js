@@ -4,8 +4,7 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph } from './mazeAlgorithms.js?v=19';
-import { buildCanonicalQrUrl, generateQrMatrix } from './qrCode.js?v=19';
+import { generateRectMazeGraph } from './mazeAlgorithms.js?v=20';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -18,11 +17,6 @@ export const MAZE_STATIC_SPECS = {
   markerRaiseMm: 0.8,
   wallJoin: 'round',
   ballClearanceMm: 0.22,
-  qrBottomDebossDepthMm: 0.48,
-  qrBottomInlayHeightMm: 0.20,
-  qrSideExtraWestMm: 1.00,
-  qrSideEtchDepthMm: 0.55,
-  qrSideInlayThicknessMm: 0.20,
   startDivotDepthMm: 0.50
 };
 
@@ -656,96 +650,6 @@ function extrudePolyTreeToGeometry(polyTree, yBottom, yTop) {
   return geo;
 }
 
-/**
- * Watertight 3D extrusion along Three.js X axis from Clipper PolyTree in (u=y2D, v=z2D) -> (X=x, Y=v, Z=-u).
- * Used for vertical QR codes etched into the West (-X) outer wall of 2-sided mazes.
- */
-function extrudePolyTreeAlongX(polyTree, xMin, xMax) {
-  if (!polyTree || xMax - xMin < 1e-4) return null;
-  const islands = extractIslandsFromPolyTree(polyTree);
-  if (!islands.length) return null;
-
-  const positions = [];
-  const pushTri = (ax, ay, az, bx, by, bz, cx, cy, cz) => {
-    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-  };
-
-  for (let idx = 0; idx < islands.length; idx++) {
-    const isl = islands[idx];
-    const outer = [...isl.outerPts];
-    if (outer.length < 3) continue;
-    if (signedArea2D(outer) < 0) outer.reverse();
-
-    const holes = [];
-    for (let h = 0; h < isl.holesPts.length; h++) {
-      if (isl.holesPts[h].length < 3) continue;
-      const holeCopy = [...isl.holesPts[h]];
-      if (signedArea2D(holeCopy) > 0) holeCopy.reverse();
-      holes.push(holeCopy);
-    }
-
-    const contourV2 = outer.map((p) => new THREE.Vector2(p.x, p.y));
-    const holesV2 = holes.map((h) => h.map((p) => new THREE.Vector2(p.x, p.y)));
-    const tris = THREE.ShapeUtils.triangulateShape(contourV2, holesV2);
-    if (!tris || !tris.length) continue;
-
-    const allPts = [...outer];
-    for (let h = 0; h < holes.length; h++) allPts.push(...holes[h]);
-
-    const dirEdgeCount = new Map();
-    const bumpEdge = (u, v) => {
-      const k = `${u}|${v}`;
-      dirEdgeCount.set(k, (dirEdgeCount.get(k) || 0) + 1);
-    };
-
-    for (let t = 0; t < tris.length; t++) {
-      const [i0, i1, i2] = tris[t];
-      const p0 = allPts[i0];
-      const p1 = allPts[i1];
-      const p2 = allPts[i2];
-      const cross2D = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
-      if (Math.abs(cross2D) < 1e-10) continue;
-      const ia = i0;
-      const ib = cross2D > 0 ? i1 : i2;
-      const ic = cross2D > 0 ? i2 : i1;
-      const a = allPts[ia];
-      const b = allPts[ib];
-      const c = allPts[ic];
-
-      // +X face (xMax)
-      pushTri(xMax, a.y, -a.x, xMax, b.y, -b.x, xMax, c.y, -c.x);
-      // -X face (xMin)
-      pushTri(xMin, a.y, -a.x, xMin, c.y, -c.x, xMin, b.y, -b.x);
-
-      bumpEdge(ia, ib);
-      bumpEdge(ib, ic);
-      bumpEdge(ic, ia);
-    }
-
-    for (const [key, cnt] of dirEdgeCount.entries()) {
-      const sep = key.indexOf('|');
-      const u = Number(key.slice(0, sep));
-      const v = Number(key.slice(sep + 1));
-      const rev = dirEdgeCount.get(`${v}|${u}`) || 0;
-      const net = cnt - rev;
-      if (net <= 0) continue;
-      const p0 = allPts[u];
-      const p1 = allPts[v];
-      for (let copy = 0; copy < net; copy++) {
-        pushTri(xMin, p0.y, -p0.x, xMin, p1.y, -p1.x, xMax, p1.y, -p1.x);
-        pushTri(xMin, p0.y, -p0.x, xMax, p1.y, -p1.x, xMax, p0.y, -p0.x);
-      }
-    }
-  }
-
-  if (!positions.length) return null;
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.computeVertexNormals();
-  geo.computeBoundingBox();
-  return geo;
-}
-
 /* ============================================================================
  * Master Maze 3D Model Builder
  * ============================================================================ */
@@ -850,7 +754,6 @@ export function buildMazePrintModel(cfg = {}) {
   const captiveBall = Boolean(cfg.captiveBall || twoSided);
   const portalCount = Math.min(6, Math.max(1, Math.round(Number(cfg.portalCount) || 1)));
   const sizeMm = Math.round(clampNum(cfg.sizeMm ?? cfg.widthMm ?? 120, 50, 210));
-  const qrEnabled = Boolean(cfg.qrCode);
 
   const T = MAZE_STATIC_SPECS.wallThicknessMm;
   const T_out = T + MAZE_STATIC_SPECS.outerWallExtraMm;
@@ -858,11 +761,6 @@ export function buildMazePrintModel(cfg = {}) {
   const rawWallH = MAZE_STATIC_SPECS.wallHeightMm;
   const markerRaise = MAZE_STATIC_SPECS.markerRaiseMm;
   const ballClearanceMm = MAZE_STATIC_SPECS.ballClearanceMm;
-  const qrBotDeboss = MAZE_STATIC_SPECS.qrBottomDebossDepthMm;
-  const qrBotInlay = MAZE_STATIC_SPECS.qrBottomInlayHeightMm;
-  const qrSideExtra = MAZE_STATIC_SPECS.qrSideExtraWestMm;
-  const qrSideEtch = MAZE_STATIC_SPECS.qrSideEtchDepthMm;
-  const qrSideInlayThick = MAZE_STATIC_SPECS.qrSideInlayThicknessMm;
   const divotDepth = MAZE_STATIC_SPECS.startDivotDepthMm;
   const sink = 0.06;
 
@@ -883,7 +781,6 @@ export function buildMazePrintModel(cfg = {}) {
   const W = S;
   const D = S;
 
-  // Compute ball metrics and wall height early so vertical 2-sided QR sizing knows exact totalH
   const maxChannelMm = Math.max(graph.channelWidthMm, graph.channelW_x, graph.channelW_y);
   const ballMetrics = captiveBall
     ? computeCaptiveBallMetrics(graph.channelWidthMm, maxChannelMm, rawWallH, { ballClearanceMm, twoSided })
@@ -891,133 +788,17 @@ export function buildMazePrintModel(cfg = {}) {
   const wallH = ballMetrics ? ballMetrics.effectiveWallHeightMm : rawWallH;
   const totalH = twoSided ? (2 * wallH + baseH) : (baseH + wallH);
 
-  // Hybrid QR: 1-sided -> debossed flat on bottom face (z = 0); 2-sided -> etched vertically on West (-X) side wall
-  let qrData = null;
-  let qrMetrics = null;
-  let qrExtraWestMm = 0;
-  let coreExtraWest = 0;
-  let qrBottomDarkPaths = [];
-  let qrSideFasciaGeo = null;
-  let qrSideInlayGeo = null;
-
   const rCorner = Math.min(3.5, Math.max(0.6, T_out * 0.75));
-
-  if (qrEnabled) {
-    const qrUrl = cfg.qrUrl || buildCanonicalQrUrl({ ...cfg, sizeMm: S, qrCode: true }, cfg.seed);
-    qrData = generateQrMatrix(qrUrl);
-    const N = qrData.count;
-
-    if (!twoSided) {
-      qrExtraWestMm = 0;
-      const maxBottomSpan = Math.min(S - 10.0, 56.0);
-      const modMm = Number(clampNum((maxBottomSpan - 4.8) / N, 0.85, 1.50).toFixed(3));
-      const quietMm = Number(Math.max(2.4, modMm * 2.0).toFixed(2));
-      const qrMatrixSpanMm = Number((N * modMm).toFixed(3));
-      // Viewed from below (z < 0, +y2D UP, -x2D RIGHT): col 0 is at +x2D, row 0 is at +y2D (non-mirrored!)
-      const qrXRight = qrMatrixSpanMm * 0.5;
-      const qrYTop = qrMatrixSpanMm * 0.5;
-      const darkPolys = [];
-      for (let r = 0; r < N; r++) {
-        const row = qrData.modules[r];
-        const y1 = qrYTop - r * modMm;
-        const y0 = y1 - modMm;
-        for (let c = 0; c < N; c++) {
-          if (!row[c]) continue;
-          const x1 = qrXRight - c * modMm;
-          darkPolys.push(makeRectPoly(x1 - modMm, y0, x1, y1));
-        }
-      }
-      const unionDark = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(darkPolys));
-      // Tiny -0.015 mm miter inset splits diagonal-only checkerboard pinches
-      const splitDark = clipperOffsetPaths(unionDark, -0.015, CL.JoinType.jtMiter);
-      const safeBottomZone = clipperOffsetPaths(
-        toClipperPaths([makeRoundedRectPoly(-W * 0.5, -D * 0.5, W * 0.5, D * 0.5, rCorner, 6)]),
-        -2.5,
-        CL.JoinType.jtMiter
-      );
-      qrBottomDarkPaths = clipperExecutePaths(CL.ClipType.ctIntersection, splitDark, safeBottomZone);
-
-      qrMetrics = {
-        placement: 'bottom',
-        url: qrData.url,
-        version: qrData.version,
-        ecc: qrData.ecc,
-        moduleCount: N,
-        moduleMm: modMm,
-        quietMm,
-        matrixSpanMm: qrMatrixSpanMm,
-        wallWidthMm: T_out,
-        extraWestMm: 0,
-        debossDepthMm: qrBotDeboss,
-        physicalRecessMm: Number((qrBotDeboss - qrBotInlay).toFixed(2))
-      };
-    } else {
-      qrExtraWestMm = qrSideExtra;
-      coreExtraWest = Number(Math.max(0, qrExtraWestMm - qrSideEtch).toFixed(2));
-      const xFace = -S * 0.5 - qrExtraWestMm;
-      const xRecess = -S * 0.5 - coreExtraWest;
-      const marginZ = 0.80;
-      const availZ = Math.max(12, totalH - 2 * marginZ);
-      const modMm = Number(Math.min(0.85, availZ / N).toFixed(4));
-      const qrSpan = Number((N * modMm).toFixed(3));
-      const zCenter = totalH * 0.5;
-      // Facing West (-X) wall from -X toward +X: UP = +z, RIGHT = -y2D (col 0 at +y2D, row 0 at +z)
-      const uLeft = qrSpan * 0.5;
-      const vTop = zCenter + qrSpan * 0.5;
-      const darkPolys = [];
-      for (let r = 0; r < N; r++) {
-        const row = qrData.modules[r];
-        const v1 = vTop - r * modMm;
-        const v0 = v1 - modMm;
-        for (let c = 0; c < N; c++) {
-          if (!row[c]) continue;
-          const u1 = uLeft - c * modMm;
-          darkPolys.push(makeRectPoly(u1 - modMm, v0, u1, v1));
-        }
-      }
-      const unionDark = clipperExecutePaths(CL.ClipType.ctUnion, toClipperPaths(darkPolys));
-      const splitDark = clipperOffsetPaths(unionDark, -0.012, CL.JoinType.jtMiter);
-      const fasciaRectPaths = toClipperPaths([makeRectPoly(-S * 0.5 + rCorner + 0.15, 0, S * 0.5 - rCorner - 0.15, totalH)]);
-      const qrSideDarkPaths = clipperExecutePaths(CL.ClipType.ctIntersection, splitDark, clipperOffsetPaths(fasciaRectPaths, -0.25, CL.JoinType.jtMiter));
-      const fasciaPaths = clipperExecutePaths(CL.ClipType.ctDifference, fasciaRectPaths, qrSideDarkPaths);
-
-      qrSideFasciaGeo = extrudePolyTreeAlongX(clipperExecuteTree(CL.ClipType.ctUnion, fasciaPaths), xFace, xRecess + sink);
-      qrSideInlayGeo = qrSideDarkPaths.length
-        ? extrudePolyTreeAlongX(
-            clipperExecuteTree(CL.ClipType.ctUnion, qrSideDarkPaths),
-            xRecess - Math.max(0.05, qrSideInlayThick - sink),
-            xRecess + sink
-          )
-        : null;
-
-      qrMetrics = {
-        placement: 'side_vertical',
-        url: qrData.url,
-        version: qrData.version,
-        ecc: qrData.ecc,
-        moduleCount: N,
-        moduleMm: Number(modMm.toFixed(2)),
-        quietMm: marginZ,
-        matrixSpanMm: Number(qrSpan.toFixed(2)),
-        wallWidthMm: Number((T_out + qrExtraWestMm).toFixed(2)),
-        extraWestMm: qrExtraWestMm,
-        debossDepthMm: qrSideEtch,
-        physicalRecessMm: Number((qrSideEtch - (qrSideInlayThick - sink)).toFixed(2))
-      };
-    }
-  }
-
-  const outerMinX_core = -S * 0.5 - coreExtraWest;
+  const outerMinX = -S * 0.5;
   const outerMaxX = S * 0.5;
   const outerMinY = -S * 0.5;
   const outerMaxY = S * 0.5;
-  graph.outerMinX = -S * 0.5 - qrExtraWestMm;
+  graph.outerMinX = outerMinX;
   graph.outerMaxX = outerMaxX;
-  graph.qrExtraWestMm = qrExtraWestMm;
-  graph.totalWidthMm = Number((S + qrExtraWestMm).toFixed(2));
+  graph.totalWidthMm = S;
 
   // Keep outer corner fillet strictly < T_out so outer tangent vertices never share Y with innerPoly (avoids earcut collinear hole-bridge T-junctions)
-  const outerPoly = makeRoundedRectPoly(outerMinX_core, outerMinY, outerMaxX, outerMaxY, rCorner, 6);
+  const outerPoly = makeRoundedRectPoly(outerMinX, outerMinY, outerMaxX, outerMaxY, rCorner, 6);
   const innerPoly = makeRectPoly(-W * 0.5 + T_out, -D * 0.5 + T_out, W * 0.5 - T_out, D * 0.5 - T_out);
 
   let basePaths = toClipperPaths([outerPoly]);
@@ -1311,12 +1092,11 @@ export function buildMazePrintModel(cfg = {}) {
       inverted: false
     });
 
-    const wallGeo = concatNonIndexedGeometries([wallBGeo, wallAGeo, qrSideFasciaGeo]);
+    const wallGeo = concatNonIndexedGeometries([wallBGeo, wallAGeo]);
     const ballGeo = buildCaptiveBallGeometry(graph.ballStartPos.x, graph.ballStartPos.y, midTop, ballMetrics);
-    const qrGeo = qrSideInlayGeo;
 
     let triCount = 0;
-    for (const g of [baseGeo, markerGeo, wallGeo, ballGeo, qrGeo]) {
+    for (const g of [baseGeo, markerGeo, wallGeo, ballGeo]) {
       if (g) triCount += g.attributes.position.count / 3;
     }
 
@@ -1332,8 +1112,6 @@ export function buildMazePrintModel(cfg = {}) {
       markerGeo,
       wallGeo,
       ballGeo,
-      qrGeo,
-      qrMetrics,
       ballMetrics,
       solutionPoints3D,
       _auditGeometry: {
@@ -1358,7 +1136,6 @@ export function buildMazePrintModel(cfg = {}) {
         channelWidthMm: graph.channelWidthMm,
         captiveBall: true,
         twoSided: true,
-        qrCode: Boolean(qrMetrics),
         portalCount: (graph.portalCells || []).length,
         solutionFlips: graph.solutionFlips || 0,
         solutionSteps: graph.solutionSteps,
@@ -1369,31 +1146,9 @@ export function buildMazePrintModel(cfg = {}) {
     };
   }
 
-  // 1-sided base geometry (with optional bottom-face QR deboss and optional Start Arrow Pocket stepped divot)
+  // 1-sided base geometry (with optional Start Arrow Pocket stepped divot)
   const baseGeos = [];
-  if (qrBottomDarkPaths.length) {
-    const botDebossed = clipperExecutePaths(CL.ClipType.ctDifference, basePaths, qrBottomDarkPaths);
-    const l1 = extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, botDebossed), 0, qrBotDeboss);
-    if (l1) baseGeos.push(l1);
-    if (captiveBall && divotOuterPaths.length) {
-      baseGeos.push(
-        extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, basePaths), qrBotDeboss - sink, baseH - divotDepth),
-        extrudePolyTreeToGeometry(
-          clipperExecuteTree(CL.ClipType.ctUnion, clipperExecutePaths(CL.ClipType.ctDifference, basePaths, divotInnerPaths)),
-          baseH - divotDepth - sink,
-          baseH - divotDepth * 0.5
-        ),
-        extrudePolyTreeToGeometry(
-          clipperExecuteTree(CL.ClipType.ctUnion, clipperExecutePaths(CL.ClipType.ctDifference, basePaths, divotOuterPaths)),
-          baseH - divotDepth * 0.5 - sink,
-          baseH
-        )
-      );
-    } else {
-      const l2 = extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, basePaths), qrBotDeboss - sink, baseH);
-      if (l2) baseGeos.push(l2);
-    }
-  } else if (captiveBall && divotOuterPaths.length) {
+  if (captiveBall && divotOuterPaths.length) {
     baseGeos.push(
       extrudePolyTreeToGeometry(clipperExecuteTree(CL.ClipType.ctUnion, basePaths), 0, baseH - divotDepth),
       extrudePolyTreeToGeometry(
@@ -1447,17 +1202,8 @@ export function buildMazePrintModel(cfg = {}) {
     wallGeo = extrudePolyTreeToGeometry(wallTree, Math.max(0.02, baseH - sink), baseH + wallH);
   }
 
-  // Bottom-face QR inlay pad (flush-recessed inside base floor: z = 0.40..0.66 mm)
-  const qrGeo = qrBottomDarkPaths.length
-    ? extrudePolyTreeToGeometry(
-        clipperExecuteTree(CL.ClipType.ctUnion, qrBottomDarkPaths),
-        Math.max(0.04, qrBotDeboss - qrBotInlay),
-        qrBotDeboss + sink
-      )
-    : null;
-
   let triCount = 0;
-  for (const g of [baseGeo, markerGeo, wallGeo, ballGeo, qrGeo]) {
+  for (const g of [baseGeo, markerGeo, wallGeo, ballGeo]) {
     if (g) triCount += g.attributes.position.count / 3;
   }
 
@@ -1472,8 +1218,6 @@ export function buildMazePrintModel(cfg = {}) {
     markerGeo,
     wallGeo,
     ballGeo,
-    qrGeo,
-    qrMetrics,
     ballMetrics,
     solutionPoints3D,
     _auditGeometry: {
@@ -1493,7 +1237,6 @@ export function buildMazePrintModel(cfg = {}) {
       wallRaisedForBall: Boolean(ballMetrics && wallH > rawWallH + 0.01),
       channelWidthMm: graph.channelWidthMm,
       captiveBall,
-      qrCode: Boolean(qrMetrics),
       solutionSteps: graph.solutionSteps,
       triangles: Math.round(triCount),
       colsOrRings: `${graph.cols}×${graph.rows}`,

@@ -17,8 +17,7 @@ export const INTRO_EXAMPLES = [
         entrancePos: 'bottom_center',
         captiveBall: false,
         twoSided: false,
-        portalCount: 1,
-        qrCode: false
+        portalCount: 1
       }
     }
   },
@@ -38,29 +37,27 @@ export const INTRO_EXAMPLES = [
         entrancePos: 'bottom_center',
         captiveBall: true,
         twoSided: false,
-        portalCount: 1,
-        qrCode: false
+        portalCount: 1
       }
     }
   },
   {
-    id: 'qr-wall',
-    title: 'Side-Wall QR Code Maze',
-    preview: '📱 ⭐',
-    meta: '120×120 mm · 12×12 · Debossed QR',
-    badge: 'QR Share',
+    id: 'two-sided-flip',
+    title: 'Two-Sided Flip & Transfer Maze',
+    preview: '🔄 ⭐',
+    meta: '120×120 mm · 10×10 · 3 Chutes',
+    badge: '2-Sided',
     viewMode: 'layers',
     snapshot: {
-      seed: 'qr-2026',
-      palette: 'ivory',
+      seed: 'flip-33',
+      palette: 'slate',
       cfg: {
         sizeMm: 120,
-        complexity: 12,
+        complexity: 10,
         entrancePos: 'bottom_center',
-        captiveBall: false,
-        twoSided: false,
-        portalCount: 1,
-        qrCode: true
+        captiveBall: true,
+        twoSided: true,
+        portalCount: 3
       }
     }
   }

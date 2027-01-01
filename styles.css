@@ -970,20 +970,6 @@ select:focus {
   display: none !important;
 }
 
-.qr-url-preview {
-  width: 100%;
-  background: var(--bg-dark);
-  color: #a8b7d4;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 8px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 10.5px;
-  word-break: break-all;
-  outline: none;
-  user-select: text;
-}
-
 /* Viewport */
 .viewport-wrap {
   position: relative;
@@ -1838,18 +1824,4 @@ select:focus {
 
 .hidden-control {
   display: none !important;
-}
-
-.qr-url-preview {
-  width: 100%;
-  background: var(--bg-dark);
-  color: #a8b7d4;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 8px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 10.5px;
-  word-break: break-all;
-  outline: none;
-  user-select: text;
 }
