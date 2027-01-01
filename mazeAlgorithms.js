@@ -969,7 +969,7 @@ export function generateRectMazeGraph(params = {}) {
 
   const W_in = Math.max(12, W - 2 * T_out);
   const D_in = Math.max(12, D - 2 * T_out);
-  const minClearMm = twoSided ? 4.2 : (captiveBall ? 3.5 : 1.6);
+  const minClearMm = twoSided ? 5.2 : (captiveBall ? 4.8 : 1.6);
   const maxCols = Math.max(3, Math.floor((W_in + T) / (T + minClearMm)));
   const maxRows = Math.max(3, Math.floor((D_in + T) / (T + minClearMm)));
 

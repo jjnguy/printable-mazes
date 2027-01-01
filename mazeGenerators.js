@@ -4,7 +4,7 @@
 // and binary STL manifold/watertightness validator.
 
 import * as THREE from 'three';
-import { generateRectMazeGraph } from './mazeAlgorithms.js?v=20';
+import { generateRectMazeGraph } from './mazeAlgorithms.js?v=21';
 
 const CLIPPER_SCALE = 1000; // 1 micron integer precision in ClipperLib
 const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -33,10 +33,12 @@ export function computeCaptiveBallMetrics(minChannelMm, maxChannelMm, wallHeight
   const Wmin = Math.max(3.4, Number(minChannelMm) || 6.0);
   const Wmax = Math.max(Wmin, Number(maxChannelMm) || Wmin);
   const zGap = clampNum(Number(cfg.ballClearanceMm) || 0.22, 0.16, 0.40);
-  // Slightly larger ball (tighter radial clearance) while leaving generous room in 2-sided square chutes
-  const radClear = twoSided ? Math.max(0.45, zGap * 2.0) : Math.max(0.35, zGap * 1.65);
+  // Slightly smaller ball with generous corner rolling clearance (0.60–1.05 mm/side)
+  const radClear = twoSided
+    ? Math.max(0.65, zGap * 2.6, Math.min(1.05, Wmin * 0.085))
+    : Math.max(0.60, zGap * 2.4, Math.min(1.00, Wmin * 0.080));
   const ballDiameterMm = Number(
-    clampNum(Wmin - 2 * radClear, 2.6, Math.min(twoSided ? 10.6 : 11.6, Wmin - 2 * radClear)).toFixed(2)
+    clampNum(Wmin - 2 * radClear, 2.6, Math.min(twoSided ? 10.2 : 11.0, Wmin - 2 * radClear)).toFixed(2)
   );
   const R = ballDiameterMm * 0.5;
   // Pole-to-flat-base height when the print-in-place ball tumbles sideways (0.82R + 0.988R)
@@ -47,7 +49,7 @@ export function computeCaptiveBallMetrics(minChannelMm, maxChannelMm, wallHeight
   const portalHoleDiameterMm = portalHoleWidthMm;
 
   // Constant-width centerline top slot (never balloons at L-corners, T-junctions, or 4-way crossings)
-  const targetSlot = Math.min(Wmin * 0.48, minBallHeightMm * 0.58, 5.0);
+  const targetSlot = Math.min(Wmin * 0.45, minBallHeightMm * 0.58, 4.8);
   const slotWidthMm = Number(clampNum(targetSlot, 2.0, Math.max(2.0, minBallHeightMm - 1.15)).toFixed(2));
   const maxSlotWidthMm = slotWidthMm;
 
@@ -57,8 +59,9 @@ export function computeCaptiveBallMetrics(minChannelMm, maxChannelMm, wallHeight
   const diagOverhangMm = Number(Math.max(straightOverhangMm, Wmax * Math.SQRT1_2 - slotWidthMm * 0.5).toFixed(2));
   const step = diagOverhangMm / K;
 
-  const lipClearanceMm = Math.max(0.30, zGap * 1.35);
-  const yCenterOffset = zGap + 0.82 * R;
+  // Size 45-deg retaining lip against the tumbled full-height sphere center so it never pinches corners
+  const lipClearanceMm = Math.max(0.35, zGap * 1.5);
+  const yCenterOffset = Math.max(R, zGap + 0.82 * R);
   const lipTopZOffsetMm = Number(
     (yCenterOffset + Math.SQRT2 * (R + lipClearanceMm) - slotWidthMm * 0.5 + step).toFixed(2)
   );
@@ -885,8 +888,8 @@ export function buildMazePrintModel(cfg = {}) {
     );
     const yPocketTop = graph.yBottom;
     const yPocketMin = Number((yPocketTop - pocketLen).toFixed(3));
-    // Resting ball center when nestled against the curved back of the pocket
-    const yPocketCenter = Number(Math.min(yPocketTop - 0.6, yPocketMin + R_ball + 0.25).toFixed(3));
+    // Resting ball center when nestled against the curved back of the pocket (matches radial clearance)
+    const yPocketCenter = Number(Math.min(yPocketTop - 0.6, yPocketMin + R_ball + 0.45).toFixed(3));
     const bayOuterYMin = Number((yPocketMin - T_out).toFixed(3));
     const bayHalfW = Number((pocketHalfW + T_out).toFixed(3));
     const southExt = Number(Math.max(0, -D * 0.5 - bayOuterYMin).toFixed(3));
@@ -1429,8 +1432,8 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
     };
     const slotA = buildCenterlineSlotPaths(corrA, openEdgesA, bm, null);
     const slotB = buildCenterlineSlotPaths(corrB, graph.openEdgesB, bm, starSpecB);
-    const ballA = clipperOffsetPaths(corrA, -(bm.ballRadiusMm + 0.10), CL.JoinType.jtRound);
-    const ballB = clipperOffsetPaths(corrB, -(bm.ballRadiusMm + 0.10), CL.JoinType.jtRound);
+    const ballA = clipperOffsetPaths(corrA, -(bm.ballRadiusMm + 0.30), CL.JoinType.jtRound);
+    const ballB = clipperOffsetPaths(corrB, -(bm.ballRadiusMm + 0.30), CL.JoinType.jtRound);
     const styR = stylusModel.metrics.tipDiameterMm * 0.5 + 0.08;
     const styA = clipperOffsetPaths(slotA, -styR, CL.JoinType.jtRound);
     const styB = clipperOffsetPaths(slotB, -styR, CL.JoinType.jtRound);
@@ -1530,7 +1533,7 @@ export function auditMazeConnectivity(mazeModel, stylusModel, cfg = {}) {
     slotIslands = countSolidIslands(slotPaths);
     const escapeRadius = bm.minBallHeightMm * 0.5 - 0.35;
     ballTrappedEverywhereOk = totalPathsAreaMm2(clipperOffsetPaths(slotPaths, -escapeRadius, CL.JoinType.jtRound)) < 0.01;
-    const ballPaths = clipperOffsetPaths(corridorPaths, -(bm.ballRadiusMm + 0.10), CL.JoinType.jtRound);
+    const ballPaths = clipperOffsetPaths(corridorPaths, -(bm.ballRadiusMm + 0.30), CL.JoinType.jtRound);
     ballPassableIslands = countSolidIslands(ballPaths);
     const stylusPaths = clipperOffsetPaths(slotPaths, -(stylusModel.metrics.tipDiameterMm * 0.5 + 0.08), CL.JoinType.jtRound);
     stylusPassableIslands = countSolidIslands(stylusPaths);

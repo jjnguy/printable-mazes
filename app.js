@@ -10,10 +10,10 @@ import {
   auditMazeConnectivity,
   exportGeometriesToBinarySTL,
   validateBinarySTL
-} from './mazeGenerators.js?v=20';
-import { buildStylusModel } from './stylusGenerator.js?v=20';
-import { buildChainModel } from './chainGenerator.js?v=20';
-import { initIntroModal } from './introModal.js?v=20';
+} from './mazeGenerators.js?v=21';
+import { buildStylusModel } from './stylusGenerator.js?v=21';
+import { buildChainModel } from './chainGenerator.js?v=21';
+import { initIntroModal } from './introModal.js?v=21';
 
 const STORAGE_KEY_ACTIVE = 'printable_mazes_active_v1';
 const STORAGE_KEY_HISTORY = 'printable_mazes_history_v1';
@@ -1800,6 +1800,13 @@ window.__mazeStudioTest = {
         isManifold(ballCheck) &&
         ballCheck.bbox.minZ >= maze.stats.baseTopMm + 0.14 &&
         maze.ballMetrics.ballDiameterMm < maze.stats.channelWidthMm - 0.65 &&
+        maze.ballMetrics.radialClearanceMm >= 0.55 &&
+        (maze.ballMetrics.lipTopZOffsetMm - maze.ballMetrics.diagOverhangMm / maze.ballMetrics.lipTiers) >= (
+          maze.ballMetrics.ballRadiusMm +
+          Math.SQRT2 * (maze.ballMetrics.ballRadiusMm + 0.30) -
+          maze.ballMetrics.slotWidthMm * 0.5 -
+          0.03
+        ) &&
         maze.ballMetrics.retentionOverlapMm >= 1.1 &&
         maze.ballMetrics.lipTopRimMm >= 0.75 &&
         maze.ballMetrics.slotWidthMm >= 2.0 &&
